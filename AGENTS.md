@@ -14,7 +14,7 @@
 ## Project Workflow
 
 - The user normally keeps dev servers running.
-- Do not start dev server or run builds.
+- Check port 5160 before starting the frontend dev server; starting it on that port is allowed when it is free. Do not run builds.
 - For efficiency, only run checks for larger changes or before committing, and limit them to the necessary packages.
 - Prefer targeted type checks when verification is needed:
   - `pnpm -F @5dcol/core check`
