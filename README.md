@@ -149,6 +149,13 @@ ports, volumes, or networks.
 The hypercuboid checkmate algorithm is based on the implementation and ideas
 from [ftxi/5dchess_engine](https://github.com/ftxi/5dchess_engine).
 
+Local study analysis uses [Kairos](https://github.com/FirePlank/5d-chess-engine)
+by FirePlank, through the WASM wrapper from
+[5D Chess Lab](https://github.com/FirePlank/5d-chess-lab). The unmodified engine
+binary is distributed under GPL-3.0-only, with its license, notices, matching
+source archives and build instructions in
+[`assets/engines/kairos`](./packages/frontend/public/assets/engines/kairos/README.txt).
+
 The chess piece assets follow the attribution notes shipped with the original
 game: standard pieces are by Colin M.L. Burnett, unicorn pieces are derived from
 Burnett's knight SVGs and modified by Francois-Pier, and the dragon, brawn,
@@ -168,4 +175,5 @@ the original 5D Chess team.
 
 ## License
 
-[MIT](./LICENSE)
+Original 5DCOL source: [MIT](./LICENSE). Bundled third-party engines and assets
+retain their respective licenses; the Kairos binary is GPL-3.0-only.

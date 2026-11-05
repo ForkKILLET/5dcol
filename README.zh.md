@@ -130,6 +130,12 @@ compose 文件默认使用发布到 GHCR 的
 [ftxi/5dchess_engine](https://github.com/ftxi/5dchess_engine)
 中的实现与思路。
 
+本地研讨分析使用 FirePlank 开发的
+[Kairos](https://github.com/FirePlank/5d-chess-engine)，通过
+[5D Chess Lab](https://github.com/FirePlank/5d-chess-lab) 的 WASM 包装层运行。
+随附的未修改引擎二进制采用 GPL-3.0-only；许可证、声明、对应源码压缩包和构建说明见
+[`assets/engines/kairos`](./packages/frontend/public/assets/engines/kairos/README.txt)。
+
 棋子素材沿用了原游戏附带的 attribution 说明：标准棋子由 Colin M.L.
 Burnett 绘制；独角兽棋子基于 Burnett 的马 SVG，由 Francois-Pier 修改；
 dragon、brawn、princess、royal queen 和 common king 棋子基于 Burnett
@@ -145,4 +151,5 @@ Commons Attribution 3.0。完整来源列表见
 
 ## 许可证
 
-[MIT](./LICENSE)
+5DCOL 原创源码采用 [MIT](./LICENSE)。随附的第三方引擎和素材保留各自的许可证，
+其中 Kairos 二进制采用 GPL-3.0-only。
