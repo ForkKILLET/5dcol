@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, useTemplateRef, watch, type CSSProperties } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, provide, reactive, ref, shallowRef, useTemplateRef, watch, type CSSProperties } from 'vue'
 import { I18nT, useI18n } from 'vue-i18n'
 import { Player } from '@5dcol/core'
 import * as FiveDPGN from '@5dcol/core/fiveDPGN'
-import type { Action } from '@5dcol/core'
+import type { Action, GameState as CoreGameState } from '@5dcol/core'
 import {
   type ChatMessage,
   type MatchClock,
@@ -88,6 +88,7 @@ import MainMenuAnimation from './MainMenuAnimation.vue'
 import MembersPanel from './MembersPanel.vue'
 import MinimapPanel from './MinimapPanel.vue'
 import RecordPanel from './RecordPanel.vue'
+import EnginePanel from './EnginePanel.vue'
 import RecoveryDialog from './RecoveryDialog.vue'
 import RoomManagePanel from './RoomManagePanel.vue'
 import SettingsDialog from './SettingsDialog.vue'
@@ -207,8 +208,10 @@ const viewPlayer = useStorageRef<Player>(VIEW_PLAYER_STORAGE_KEY, Player.W, {
 })
 const gameSettings = useGameSettings()
 const clockAvailable = computed(() => gameStarted.value && onlineSession.value !== null && onlineClock.value !== null)
+const enginePosition = shallowRef<CoreGameState | null>(null)
 const panelLayout = usePanelLayout({
   clockAvailable,
+  engineAvailable: computed(() => gameStarted.value && activeLocalStudy.value !== null),
   onlineStudyActive: computed(() => activeOnlineStudy.value !== null),
   viewportHeight,
   viewportWidth,
@@ -954,6 +957,7 @@ function importFiveDPGNGlyphTemplates(input: string) {
 }
 
 function updateRecord(request: GameExportRequest) {
+  enginePosition.value = game?.getAnalysisState() ?? null
   recordText.value = request.text
   recordActions.value = request.actions
   recordHasPendingMoves.value = request.hasPendingMoves
@@ -1112,6 +1116,8 @@ function toggleClockPanel() {
 
 function getPanelLabel(id: GamePanelId): string {
   switch (id) {
+    case 'engine':
+      return t('button.engine')
     case 'axisView':
       return t('button.axisView')
     case 'record':
@@ -1129,6 +1135,8 @@ function getPanelLabel(id: GamePanelId): string {
 
 function getPanelIcon(id: GamePanelId): GamePanelPickerItem['icon'] {
   switch (id) {
+    case 'engine':
+      return 'engine'
     case 'axisView':
       return 'axis-view'
     case 'members':
@@ -1152,11 +1160,11 @@ function getPanelTabs(group: GamePanelGroup): GameSidePanelTab[] {
   }))
 }
 
-function updateAxisViewPanelMinHeight(panelHeightPx: number) {
+function updatePanelMinHeight(panelId: GamePanelId, panelHeightPx: number) {
   const groupTabHeight = Sizes.ButtonSmallHeight
     + Sizes.SmallButtonShadowOffset
     + Sizes.ButtonContentGap
-  panelLayout.setPanelMinHeight('axisView', panelHeightPx + groupTabHeight)
+  panelLayout.setPanelMinHeight(panelId, panelHeightPx + groupTabHeight)
 }
 
 function openPanelPicker(groupId: string | null = null) {
@@ -4271,13 +4279,20 @@ watch([exportFormat, exportMode], () => {
               :mode-x-t-label="t('axisView.xt')"
               :mode-y-t-label="t('axisView.yt')"
               @focus-board="focusMinimapBoard"
-              @min-height-change="updateAxisViewPanelMinHeight"
+              @min-height-change="updatePanelMinHeight('axisView', $event)"
             />
             <MinimapPanel
               v-else-if="group.activePanelId === 'minimap'"
               :game="game"
               :empty-text="t('panel.minimapEmpty')"
               @focus-board="focusMinimapBoard"
+            />
+            <EnginePanel
+              v-else-if="group.activePanelId === 'engine' && activeLocalStudy"
+              :game="game"
+              :position="enginePosition"
+              :study-id="activeLocalStudy.id"
+              @min-height-change="updatePanelMinHeight('engine', $event)"
             />
             <RecordPanel
               v-else-if="group.activePanelId === 'record'"

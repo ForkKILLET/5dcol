@@ -739,6 +739,22 @@ export class RecordDocument {
     return this.getLineFullActions(line.id)
   }
 
+  public addVariationAtActiveCursor(actions: Action[], globalActionIndex: number, authorId?: string): number | null {
+    if (actions.length === 0) return null
+    const line = this.getActiveLine()
+    const localActionIndex = this.getActiveLineLocalActionIndex(globalActionIndex)
+    const branch = this.createLine({
+      parent: { lineId: line.id, beforeActionIndex: localActionIndex },
+      actions: structuredClone(actions),
+      depth: line.depth + 1,
+    })
+    branch.actionAuthorIds = actions.map(() => authorId)
+    line.branchLineIdsBeforeAction.set(localActionIndex, [
+      ...(line.branchLineIdsBeforeAction.get(localActionIndex) ?? []), branch.id,
+    ])
+    return branch.id
+  }
+
   public hasFutureAt(lineId: number, actionIndex: number): boolean {
     const line = this.lines.get(lineId)
     if (! line) return false

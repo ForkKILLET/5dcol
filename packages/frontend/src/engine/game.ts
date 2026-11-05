@@ -1,5 +1,6 @@
 import { Action, Board, STANDARD_BOARD_SIZE, Player, Players as CorePlayers, Coord, GameState as CoreGameState, Line, Move, Multiverse, Piece, Pieces, type BoardSize, type CheckmateStatus, type CoordSpacelike } from '@5dcol/core'
 import * as FiveDPGN from '@5dcol/core/fiveDPGN'
+import { formatPosition } from '@5dcol/core/fiveDUCI'
 import type { StudyCommand, StudyDocument, StudyPatch, StudyPosition } from '@5dcol/shared/protocol'
 import { Disposable, Effect, Empty } from '@/utils'
 import { Color4, CubicBezier, Mat3, Rect, Scalar, Vec2, type Camera } from '@engine/basic'
@@ -449,6 +450,7 @@ export class Game extends Disposable(Empty) {
   private renderHealthyReported = false
   private resizeDirty = false
   private gameDisposed = false
+  private analysisPreview: { action: Action, multiverse: Multiverse, player: Player } | null = null
   private canvasCursor = ''
 
   private syncLayoutMultiverse(multiverse: Multiverse = this.multiverse) {
@@ -571,6 +573,40 @@ export class Game extends Disposable(Empty) {
 
   public setSquareMarkerDisplayMode(mode: SquareMarkerDisplayMode) {
     this.squareMarkerDisplayMode = mode
+  }
+
+  public getAnalysisState(): CoreGameState | null {
+    if (this.gameDisposed) return null
+    return {
+      initialMultiverse: this.initialMultiverse,
+      actions: this.actions.slice(0, this.actionIndex),
+      multiverseCommitted: this.multiverseCommitted,
+      multiverse: this.multiverse,
+      player: this.player,
+      actionIndex: this.actionIndex,
+      pendingMoves: this.getPendingMoves(),
+    }
+  }
+
+  public setAnalysisPreview(action: Action | null) {
+    this.analysisPreview = action && this.pendingMoves.length === 0
+      ? { action, multiverse: this.multiverse, player: this.player }
+      : null
+  }
+
+  public saveAnalysisVariation(actions: Action[], position: string, source: string): boolean {
+    if (this.ctx.toolbarMode !== 'study' || this.ctx.onStudyCommandRequest || this.isOnlineGame()
+      || this.pendingMoves.length > 0 || this.isMoveAnimating() || actions.length === 0) return false
+    const state = this.getAnalysisState()
+    if (! state || formatPosition(state) !== position) return false
+    // Validate the complete line before mutating the record document.
+    actions.reduce((current, action) => CoreGameState.applyLegalAction(current, action), state)
+    const authorId = this.ctx.getRecordAuthorId?.()
+    const branchId = this.recordDocument.addVariationAtActiveCursor(actions, this.actionIndex, authorId)
+    if (branchId === null) return false
+    this.recordDocument.replaceActionComments(branchId, 0, 'before', [source], { authorId })
+    this.persistGameState()
+    return true
   }
 
   public deleteRecordFutureAtCursor(cursor: GameRecordCursor): boolean {
@@ -3917,6 +3953,7 @@ export class Game extends Disposable(Empty) {
     this.renderMultiverseStatic(this.multiverse)
     this.renderPendingCheckArrows()
     this.renderRecordArrowMarkers()
+    this.renderAnalysisPreview()
   }
 
   private getGameEndBackgroundProgress(): number {
@@ -5038,6 +5075,25 @@ export class Game extends Disposable(Empty) {
     if (Coord.isSameBoard(move.from, move.to)) return
 
     this.renderMoveArrow(move, player, alpha, board.createdByOrder ?? 0)
+  }
+
+  private renderAnalysisPreview() {
+    const preview = this.analysisPreview
+    if (! preview) return
+    if (preview.multiverse !== this.multiverse || this.pendingMoves.length > 0) {
+      this.analysisPreview = null
+      return
+    }
+    preview.action.moves.forEach((move, index) => {
+      const m = Coord.boardIndex(move.from, preview.player)
+      const targetM = Coord.boardIndex(move.to, preview.player)
+      const from = this.getVisibleSquareCenter(move.from.l, m, move.from)
+      const to = this.getVisibleSquareCenter(move.to.l, targetM, move.to)
+      const geometry = Coord.isSameBoard(move.from, move.to)
+        ? this.getStraightArrowGeometry(from, to)
+        : this.getCurvedArrowGeometry(from, to, preview.player)
+      if (geometry) this.renderRecordMarkerArrowPolygon(geometry, Colors.MoveArrowFill, index)
+    })
   }
 
   private renderMoveArrow(move: Move, player: Player, alpha = 1, order = 0) {

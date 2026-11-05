@@ -1,6 +1,6 @@
 <script setup lang="ts">
 defineProps<{
-  name: 'axis-view' | 'branch' | 'chat' | 'chevron-down' | 'chevron-left' | 'chevron-right' | 'chevron-up' | 'clock' | 'comment' | 'current' | 'delete-future' | 'ellipsis' | 'exclamation' | 'flip' | 'globe' | 'glyph' | 'jump' | 'members' | 'minimap' | 'panels' | 'plus' | 'record' | 'reset' | 'x'
+  name: 'axis-view' | 'branch' | 'chat' | 'chevron-down' | 'chevron-left' | 'chevron-right' | 'chevron-up' | 'clock' | 'comment' | 'current' | 'delete-future' | 'ellipsis' | 'engine' | 'exclamation' | 'eye' | 'flip' | 'globe' | 'glyph' | 'jump' | 'members' | 'minimap' | 'panels' | 'play' | 'plus' | 'record' | 'reset' | 'stop' | 'x'
 }>()
 </script>
 
@@ -10,7 +10,22 @@ defineProps<{
     viewBox="0 0 24 24"
     aria-hidden="true"
   >
-    <template v-if="name === 'globe'">
+    <template v-if="name === 'engine'">
+      <rect x="6" y="6" width="12" height="12" rx="2" />
+      <rect x="10" y="10" width="4" height="4" />
+      <path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3" />
+    </template>
+    <template v-else-if="name === 'play'">
+      <path d="M8 5l11 7-11 7z" />
+    </template>
+    <template v-else-if="name === 'stop'">
+      <rect x="6" y="6" width="12" height="12" />
+    </template>
+    <template v-else-if="name === 'eye'">
+      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7" />
+      <circle cx="12" cy="12" r="3" />
+    </template>
+    <template v-else-if="name === 'globe'">
       <circle
         cx="12"
         cy="12"

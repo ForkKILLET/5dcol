@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { Sizes } from '@engine/constant'
 import { useStorageRef } from './storage'
 
-export type GamePanelId = 'axisView' | 'chat' | 'clock' | 'members' | 'minimap' | 'record'
+export type GamePanelId = 'axisView' | 'chat' | 'clock' | 'engine' | 'members' | 'minimap' | 'record'
 export type GamePanelSide = 'left' | 'right'
 export type GamePanelStretch = 'bottom' | 'never' | 'top' | 'top-bottom'
 
@@ -35,6 +35,7 @@ export interface GamePanelViewportInsets {
 
 interface PanelLayoutOptions {
   clockAvailable: ComputedRef<boolean>
+  engineAvailable: ComputedRef<boolean>
   onlineStudyActive: ComputedRef<boolean>
   viewportHeight: Ref<number>
   viewportWidth: Ref<number>
@@ -77,10 +78,11 @@ const COMPACT_PANEL_DEFAULT_HEIGHT = 0.2
 const COMPACT_PANEL_DEFAULT_WIDTHS = new Map<GamePanelId, number>([
   ['axisView', 520],
   ['clock', 260],
+  ['engine', 400],
   ['minimap', 260],
 ])
 
-const GamePanelIdSchema = z.enum(['axisView', 'chat', 'clock', 'members', 'minimap', 'record'])
+const GamePanelIdSchema = z.enum(['axisView', 'chat', 'clock', 'engine', 'members', 'minimap', 'record'])
 const GamePanelStretchSchema = z.enum(['bottom', 'never', 'top', 'top-bottom'])
 const GamePanelGroupSchema = z.object({
   activePanelId: GamePanelIdSchema,
@@ -108,7 +110,7 @@ const StoredPanelLayoutSchema = z.object({
 
 type StoredPanelLayout = z.infer<typeof StoredPanelLayoutSchema>
 
-const ALL_SIDE_PANEL_IDS: GamePanelId[] = ['record', 'axisView', 'minimap', 'members', 'chat', 'clock']
+const ALL_SIDE_PANEL_IDS: GamePanelId[] = ['record', 'axisView', 'minimap', 'engine', 'members', 'chat', 'clock']
 const PANEL_SIDES: GamePanelSide[] = ['left', 'right']
 const DEFAULT_LAYOUT: StoredPanelLayout = {
   version: PANEL_LAYOUT_STORAGE_VERSION,
@@ -141,6 +143,7 @@ const DEFAULT_LAYOUT: StoredPanelLayout = {
 
 export function usePanelLayout({
   clockAvailable,
+  engineAvailable,
   onlineStudyActive,
   viewportHeight,
   viewportWidth,
@@ -189,6 +192,7 @@ export function usePanelLayout({
   }
 
   function isPanelAvailable(id: GamePanelId): boolean {
+    if (id === 'engine') return engineAvailable.value
     if (id === 'clock') return clockAvailable.value
     if (id === 'members' || id === 'chat') return onlineStudyActive.value
     return true
@@ -730,7 +734,8 @@ function getDefaultGroupWidth(side: GamePanelSide, panelIds: GamePanelId[]): num
 }
 
 function getDefaultGroupHeight(panelIds: GamePanelId[]): number {
-  return getDefaultGroupStretch(panelIds) === 'top-bottom' ? 1 : COMPACT_PANEL_DEFAULT_HEIGHT
+  return getDefaultGroupStretch(panelIds) === 'top-bottom' ? 1
+    : panelIds.includes('engine') ? 0.45 : COMPACT_PANEL_DEFAULT_HEIGHT
 }
 
 function getGroupMinWidth(group: Pick<GamePanelGroup, 'panelIds'>): number {
