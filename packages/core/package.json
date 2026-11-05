@@ -9,6 +9,11 @@
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
     },
+    "./fiveDUCI": {
+      "types": "./dist/fiveDUCI.d.ts",
+      "import": "./dist/fiveDUCI.js",
+      "require": "./dist/fiveDUCI.cjs"
+    },
     "./fiveDPGN": {
       "types": "./dist/fiveDPGN.d.ts",
       "import": "./dist/fiveDPGN.js",

@@ -2713,6 +2713,38 @@ export namespace GameState {
     return Multiverse.hasSubmittedPresentMoves(multiverse, player)
   }
 
+  export const applyLegalAction = (state: GameState, action: Action): GameState => {
+    if (state.pendingMoves.length > 0) throw new Error('Cannot apply an action while moves are pending')
+    if (action.moves.length === 0) throw new Error('Cannot apply an empty action')
+
+    let multiverse = state.multiverseCommitted
+    for (const [index, move] of action.moves.entries()) {
+      const end = Multiverse.getTimelineEnd(multiverse, move.from.l)
+      if (end?.m !== Coord.boardIndex(move.from, state.player)) {
+        throw new Error('Action must move from a timeline frontier')
+      }
+      const order = state.actionIndex * MOVE_ORDER_STRIDE + index
+      assertLegalMove(multiverse, move, state.player, `action ${state.actionIndex + 1}, move ${index + 1}`, order)
+      multiverse = Multiverse.applyMove(move, state.player, multiverse, order)
+    }
+    if (! hasSubmittedPresentMoves(multiverse, state.player)) {
+      throw new Error('Action does not submit the present')
+    }
+    if (Multiverse.isInCheck(multiverse, state.player)) {
+      throw new Error('Action leaves the player in check')
+    }
+
+    return {
+      ...state,
+      actions: [...state.actions, action],
+      actionIndex: state.actionIndex + 1,
+      player: Players.opponent(state.player),
+      multiverseCommitted: multiverse,
+      multiverse,
+      pendingMoves: [],
+    }
+  }
+
   export const findLegalAction = ({
     multiverse,
     player,
