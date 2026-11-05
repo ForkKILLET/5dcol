@@ -2097,10 +2097,10 @@ const testHypercuboidPresent = (
   point: number[],
   hc: Hypercuboid,
 ): HypercuboidSlice | null => {
-  const [l0Min, l0Max] = Multiverse.getInitialLBoundaries()
-  const [lMin, lMax] = Multiverse.getLBoundaries(info.multiverse)
-  let [l1Min, l1Max] = Multiverse.getLBoundaries(info.multiverse)
-  let [activeMin, activeMax] = Multiverse.getActiveLBoundaries(info.multiverse)
+  const ownCount = Multiverse.getCreatedTimelineCount(info.multiverse, info.player)
+  const opponent = Players.opponent(info.player)
+  const opponentCount = Multiverse.getCreatedTimelineCount(info.multiverse, opponent)
+  let branchCount = 0
   let minT = info.presentT
   let passCoord: [number, number] | null = null
   let reactivateMoveAxis: number | null = null
@@ -2117,36 +2117,15 @@ const testHypercuboidPresent = (
     const loc = info.axisCoords[n][point[n]]
     if (loc.kind === 'null') break
 
-    let reactivated: number | null = null
-    let newLine: number
-    if (info.player === Player.W) {
-      l1Max += 1
-      newLine = l1Max
-    }
-    else {
-      l1Min -= 1
-      newLine = l1Min
-    }
-
-    const whiteLines = l1Max - l0Max
-    const blackLines = l0Min - l1Min
-    if (newLine > l0Max && whiteLines <= blackLines + 1 && newLine > activeMax) {
-      activeMax += 1
-      if (l1Min < activeMin) {
-        activeMin -= 1
-        reactivated = activeMin
-      }
-    }
-    else if (newLine < l0Min && blackLines <= whiteLines + 1 && newLine < activeMin) {
-      activeMin -= 1
-      if (l1Max > activeMax) {
-        activeMax += 1
-        reactivated = activeMax
-      }
-    }
+    branchCount += 1
+    const ownCountNext = ownCount + branchCount
+    const newLineIsActive = ownCountNext <= opponentCount + 1
+    const reactivated = ownCountNext + 1 <= opponentCount
+      ? Multiverse.lineFromSideRank(info.multiverse, opponent, ownCountNext + 1)
+      : null
 
     const tl = extractSemimoveTimelike(loc)
-    if (tl.t < minT && activeMin <= newLine && newLine <= activeMax) {
+    if (tl.t < minT && newLineIsActive) {
       minT = tl.t
       passCoord = null
       reactivateMoveAxis = null
@@ -2170,21 +2149,17 @@ const testHypercuboidPresent = (
   const fixedAxes: Array<[number, Set<number>]> = [
     [passCoord[0], new Set([passCoord[1]])],
   ]
-  const whiteLines = lMax - l0Max
-  const blackLines = l0Min - lMin
-  const timelineAdvantage = info.player === Player.B
-    ? whiteLines - blackLines
-    : blackLines - whiteLines
+  // Internal line indices reserve a slot for -0L; their distance is not a count.
+  const timelineAdvantage = opponentCount - ownCount
   const lastBranchAxis = Math.min(timelineAdvantage + info.newAxis, info.dimension - 1)
 
   for (let n = info.newAxis; n <= lastBranchAxis; n += 1) {
-    if (reactivateMoveAxis === n) continue
-
     const banned = new Set<number>()
     for (const i of hc.axes[n]) {
       const loc = info.axisCoords[n][i]
       if (loc.kind === 'null') {
-        banned.add(i)
+        // A reactivated-board obligation only exists if this branch is created.
+        if (reactivateMoveAxis !== n) banned.add(i)
       }
       else if (loc.kind === 'arriving' && loc.move.to.t >= minT) {
         banned.add(i)

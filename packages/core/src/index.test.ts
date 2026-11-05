@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { Board, GameState, Multiverse, Piece, Pieces, Player, type Board as BoardState } from './index'
+import { Board, Coord, GameState, Multiverse, Piece, Pieces, Player, type Board as BoardState } from './index'
 import * as FiveDPGN from './fiveDPGN'
 
 const createEmptyBoard = (width: number, height: number, withUnmoved = true): BoardState => ({
@@ -324,9 +324,9 @@ describe('GameState.findLegalAction', () => {
     expect(action?.moves.length).toBeGreaterThan(0)
   })
 
-  it('propagates check constraints across a many-timeline search space', () => {
+  it('finds a time-travel escape without exhausting a many-timeline search space', () => {
     const fixture = readFileSync(new URL(
-      '../../../test/fixtures/records/many-timelines-checkmate.5dpgn',
+      '../../../test/fixtures/records/many-timelines-escape.5dpgn',
       import.meta.url,
     ), 'utf8')
     const state = FiveDPGN.importGameState(fixture)
@@ -334,10 +334,48 @@ describe('GameState.findLegalAction', () => {
 
     const result = GameState.getCheckmateResult(state)
 
-    expect(result.status).toBe('checkmate')
-    expect(result.legalAction).toBeNull()
-    expect(result.checks).toHaveLength(7)
+    expect(result.status).toBe('not-checkmate')
+    expect(result.legalAction).not.toBeNull()
     expect(performance.now() - startedAt).toBeLessThan(1_000)
+
+    const witness = {
+      from: { l: 2, t: 7, x: 5, y: 0 },
+      to: { l: 2, t: 6, x: 6, y: 0 },
+    }
+    expect(Multiverse.getMoveTargets(state.multiverse, witness.from, state.player))
+      .toContainEqual(witness.to)
+    for (const action of [result.legalAction!, { moves: [witness] }]) {
+      const next = GameState.create([...state.actions, action], [], state.initialMultiverse)
+      expect(next.player).toBe(Player.W)
+      expect(Multiverse.findChecks(next.multiverse, Player.W)).toEqual([])
+    }
+  })
+
+  it.each([
+    { player: Player.W, even: false },
+    { player: Player.B, even: false },
+    { player: Player.W, even: true },
+    { player: Player.B, even: true },
+  ])('can move the present backwards for player $player (even: $even)', ({ player, even }) => {
+    const multiverse = createBoardRangeMultiverse(-1, 1, [1, 2, 3], player)
+    if (even) {
+      multiverse.lines[multiverse.lOffset + Multiverse.BLACK_ZERO_LINE] = structuredClone(
+        Multiverse.getLine(multiverse, 0),
+      )
+    }
+    Board.setPiece({ x: 1, y: 1 }, getBoard(multiverse, 0, 3, player), player === Player.W ? Piece.BW : Piece.BB)
+
+    const action = GameState.findLegalAction({ multiverse, player })
+
+    expect(action).not.toBeNull()
+    let next: Multiverse = multiverse
+    for (const move of action!.moves) {
+      expect(Multiverse.getMoveTargets(next, move.from, player).some(to => Coord.isSame(to, move.to))).toBe(true)
+      next = Multiverse.applyMove(move, player, next)
+    }
+    expect(Multiverse.hasSubmittedPresentMoves(next, player)).toBe(true)
+    expect(Multiverse.isInCheck(next, player)).toBe(false)
+    expect(Multiverse.getPresent(next, player)!.m).toBeLessThan(6 + player)
   })
 })
 
