@@ -1,4 +1,4 @@
-import { Coord, Multiverse, Player, type Action, type Move } from '@5dcol/core'
+import { Coord, Multiverse, Player, type Action, type BoardSize, type Move } from '@5dcol/core'
 import * as FiveDPGN from '@5dcol/core/fiveDPGN'
 import { type RecordDocument, type RecordLine } from '@engine/recordTree'
 
@@ -182,6 +182,13 @@ export const formatDuration = (durationMs: number): string => {
   const minutes = Math.floor(totalSeconds / 60)
   const seconds = totalSeconds % 60
   return `${minutes}:${seconds.toString().padStart(2, '0')}`
+}
+
+export const formatRecoveryMove = ({ from, to }: Move, { height }: BoardSize): string => {
+  const formatCoord = ({ l, t, x, y }: Coord): string => (
+    `(${Multiverse.formatLine(l)}T${t})${'abcdefghijklmnopqrstuvwxyz'[x] ?? `x${x}`}${height - y}`
+  )
+  return `${formatCoord(from)}${formatCoord(to)}`
 }
 
 const buildGameRecordLineRows = ({

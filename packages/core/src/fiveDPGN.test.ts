@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { type Action, Multiverse, Player } from './index'
+import { type Action, GameState, Multiverse, Player } from './index'
 import * as FiveDPGN from './fiveDPGN'
 
 const e3: Action = {
@@ -10,6 +11,20 @@ const e3: Action = {
 }
 
 describe('5DPGN action trees', () => {
+  it('imports the London study with time travel and nested branches', () => {
+    const input = readFileSync(new URL('../../../test/fixtures/records/london.5dpgn', import.meta.url), 'utf8')
+    const state = FiveDPGN.importGameState(input)
+    const tree = FiveDPGN.parseActionTree(input)
+
+    expect(state.actions).toHaveLength(35)
+    expect(state.actions[32]?.moves[0]?.from.l).toBe(Multiverse.parseLine('-1'))
+    expect(GameState.create(state.actions, [], state.initialMultiverse).multiverse).toEqual(state.multiverse)
+    const exported = FiveDPGN.exportActionTree(tree, { initialMultiverse: state.initialMultiverse })
+    expect(exported).not.toContain(FiveDPGN.RECOVERY_EXPORT_COMMENT)
+    expect(exported).toContain('17w. (-1T11)d3h3')
+    expect(FiveDPGN.parseActionTree(exported)).toEqual(tree)
+  })
+
   it('keeps side variations before the mainline and supports nested branches', () => {
     const tree = FiveDPGN.parseActionTree(`
 [Mode "5D"]
@@ -52,6 +67,54 @@ describe('5DPGN action trees', () => {
 
     expect(state.actions).toHaveLength(2)
     expect(state.actions[1]?.moves[0]?.to).toMatchObject({ x: 2, y: 2 })
+  })
+})
+
+describe('5DPGN recovery coordinates', () => {
+  const recoveryComment = `{ ${FiveDPGN.RECOVERY_EXPORT_COMMENT} }`
+
+  it('recovers legacy internal negative indices for both source and target boards', () => {
+    const tree = FiveDPGN.parseActionTree(`
+[4k3/8/8/8/8/8/8/4K3:-1:1:w]
+${recoveryComment}
+1w. (-2T1)e1(-2T1)d1
+*
+`)
+
+    expect(tree.variations[0]?.action.moves[0]).toEqual({
+      from: { l: Multiverse.parseLine('-1'), t: 1, x: 4, y: 7 },
+      to: { l: Multiverse.parseLine('-1'), t: 1, x: 3, y: 7 },
+    })
+  })
+
+  it('prefers valid display coordinates even when a legacy interpretation is also possible', () => {
+    const tree = FiveDPGN.parseActionTree(`
+[4k3/8/8/8/8/8/8/4K3:-0:1:w]
+[4k3/8/8/8/8/8/8/4K3:-1:1:w]
+${recoveryComment}
+1w. (-1T1)e1(-1T1)d1
+*
+`)
+
+    expect(tree.variations[0]?.action.moves[0]?.from.l).toBe(Multiverse.parseLine('-1'))
+    expect(tree.variations[0]?.action.moves[0]?.to.l).toBe(Multiverse.parseLine('-1'))
+  })
+
+  it.each([
+    { token: '(1T1)e2(1T1)e3', role: 'source', recovery: false },
+    { token: '(0T1)e2(0T9)e3', role: 'target', recovery: false },
+    { token: '(-99T1)e2(-99T1)e3', role: 'source', recovery: true },
+  ])('reports a missing $role board for $token', ({ token, role, recovery }) => {
+    expect(() => FiveDPGN.parseActionTree(`${recovery ? recoveryComment : ''}\n1w. ${token}\n*`))
+      .toThrow(`Invalid 5dpgn move in action 1, move 1: "${token}" (${role} board does not exist)`)
+  })
+
+  it('does not reinterpret negative coordinates in ordinary PGN', () => {
+    expect(() => FiveDPGN.parseActionTree(`
+[4k3/8/8/8/8/8/8/4K3:-1:1:w]
+1w. (-2T1)e1(-2T1)d1
+*
+`)).toThrow(/source board does not exist/)
   })
 })
 

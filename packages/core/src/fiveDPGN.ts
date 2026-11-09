@@ -30,6 +30,7 @@ const STANDARD_NAG_GLYPHS = new Map<number, string>([
 const STANDARD_GLYPH_NAGS = new Map([...STANDARD_NAG_GLYPHS.entries()].map(([nag, glyph]) => [glyph, nag]))
 const CUSTOM_GLYPH_NAG_START = 140
 const RESULT_SYMBOLS = ['1-0', '0-1', '1/2-1/2', '*']
+export const RECOVERY_EXPORT_COMMENT = 'Recovery export: moves are raw source/target coordinates because the normal formatter failed.'
 const PIECE_SYMBOLS: Partial<Record<Piece, string>> = {
   [Piece.RW]: 'R',
   [Piece.NW]: 'N',
@@ -794,6 +795,7 @@ class Parser {
   private readonly studyHeaders = new Map<string, string[]>()
   private boardSize = STANDARD_BOARD_SIZE
   private studyGlyphsByNag = new Map(STANDARD_NAG_GLYPHS)
+  private recoveryExport = false
 
   constructor(private readonly input: string) {}
 
@@ -914,7 +916,13 @@ class Parser {
         player,
         actionIndex * GameState.MOVE_ORDER_STRIDE + moves.length,
         this.boardSize,
+        this.recoveryExport,
       )
+      for (const [role, coord] of [['source', move.from], ['target', move.to]] as const) {
+        if (! Multiverse.getBoard(nextMultiverse, coord, player)) {
+          throw this.error(`Invalid 5dpgn move in action ${actionIndex + 1}, move ${moves.length + 1}: "${token}" (${role} board does not exist)`)
+        }
+      }
       moves.push(move)
       nextMultiverse = Multiverse.applyMove(
         move,
@@ -993,7 +1001,9 @@ class Parser {
 
   private skipPrelude(): void {
     while (true) {
-      this.skipSpaceComments()
+      if (this.readSpaceComments().some(comment => comment.trim() === RECOVERY_EXPORT_COMMENT)) {
+        this.recoveryExport = true
+      }
       if (this.peek() !== '[') return
       const content = this.readBracketBlock()
       if (isBoardFenBlock(content)) {
@@ -1164,9 +1174,16 @@ const resolveMoveToken = (
   player: Player,
   order: number,
   boardSize: BoardSize = STANDARD_BOARD_SIZE,
+  recoveryExport = false,
 ): Move => {
   const rawMove = parseFullCoordinateMoveToken(token, boardSize)
-  if (rawMove) return rawMove
+  if (rawMove) {
+    if (! recoveryExport) return rawMove
+    return {
+      from: recoverLegacyLineCoord(rawMove.from, multiverse, player),
+      to: recoverLegacyLineCoord(rawMove.to, multiverse, player),
+    }
+  }
 
   const pattern = parseMovePattern(token, player, boardSize)
   const candidates = getLegalMoveCandidates(multiverse, player, order).filter(candidate => (
@@ -1181,6 +1198,14 @@ const resolveMoveToken = (
   if (candidates.length === 1) return candidates[0]!.move
   if (candidates.length > 1) throw new Error(`Ambiguous 5dpgn move "${token}"`)
   throw new Error(`Illegal 5dpgn move "${token}"`)
+}
+
+const recoverLegacyLineCoord = (coord: Coord, multiverse: Multiverse, player: Player): Coord => {
+  if (Multiverse.getBoard(multiverse, coord, player) || coord.l >= Multiverse.BLACK_ZERO_LINE) return coord
+
+  // Older recovery exports wrote internal negative indices instead of 5DPGN labels.
+  const legacyCoord = { ...coord, l: coord.l + 1 }
+  return Multiverse.getBoard(multiverse, legacyCoord, player) ? legacyCoord : coord
 }
 
 const parseFullCoordinateMoveToken = (

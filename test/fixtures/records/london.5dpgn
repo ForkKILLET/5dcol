@@ -1,0 +1,246 @@
+[Event "5D Chess Online"]
+[Site "http://localhost:5160"]
+[Date "2026.11.05"]
+[Time "20:20:15"]
+[Round "-"]
+[White "White"]
+[Black "Black"]
+[Result "*"]
+[Mode "5D"]
+[Board "Standard"]
+[Size "8x8"]
+[5DStudy_Version "1"]
+[5DStudy_Member "{id: 'local'}"]
+[5DStudy_Member "{id: 'c49dd4c4-19f0-40ad-9eda-47875fb9b7ee'}"]
+[5DStudy_GlyphTemplate "{nag: 140, glyph: '9', color: '#1c71d8'}"]
+[5DStudy_CommentMeta "{author: 0, line: 0, action: 14, index: 0}"]
+[5DStudy_GlyphMeta "{author: 0, line: 0, action: 14, move: 0, index: 0}"]
+[5DStudy_CommentMeta "{author: 0, line: 5, action: 0, index: 0}"]
+[5DStudy_GlyphMeta "{author: 1, line: 16, action: 0, move: 0, index: 0}"]
+[5DStudy_CommentMeta "{author: 1, line: 16, action: 0, index: 0}"]
+[5DStudy_Square "{author: 1, branch: 'branch:fa2294ef-1fae-4edc-af97-c041c900abc0', at: '(0M34)e6'}"]
+[5DStudy_CommentMeta "{author: 1, line: 16, action: 1, index: 0}"]
+
+{ Recovery export: moves are raw source/target coordinates because the normal formatter failed. }
+1w. (0T1)g1(0T1)f3
+1b. (0T1)g8(0T1)f6
+2w. (0T2)d2(0T2)d4
+2b. (0T2)d7(0T2)d5
+3w. (0T3)c2(0T3)c3
+3b. (0T3)c7(0T3)c6
+4w. (0T4)c1(0T4)f4
+4b. (0T4)c8(0T4)f5
+5w. (0T5)e2(0T5)e3
+5b. (0T5)e7(0T5)e6
+6w. (0T6)f1(0T6)d3
+6b. (0T6)f5(0T6)d3
+7w. (0T7)d1(0T7)d3
+7b. (0T7)f8(0T7)d6
+8w. (0T8)f3(0T8)g5!! {神奇小妙招}
+(8b. (0T8)d8(0T8)e7
+9w. (0T9)f4(0T9)d6
+9b. (0T9)e7(0T9)d6
+10w. (0T10)g5(0T10)f7
+10b. (0T10)d6(0T10)e7
+11w. (0T11)f7(0T11)h8
+11b. (0T11)b8(0T11)d7
+12w. (0T12)d3(0T12)c2
+12b. (0T12)e6(0T12)e5
+13w. (0T13)h8(0T13)g6
+13b. (0T13)e7(0T13)f7
+14w. (0T14)g6(0T14)h8
+14b. (0T14)f7(0T14)h5
+15w. (0T15)h8(0T15)f7
+(15b. (0T15)e8(0T15)f7
+16w. (0T16)c2(0T11)h7
+(16b. (1T11)e7(1T11)f7
+17w. (1T12)h7(1T12)h8
+17b. (1T12)e8(1T12)d7
+18w. (1T13)d3(1T13)a6
+18b. (1T13)f6(1T13)g8
+19w. (1T14)a6(1T14)b7)
+16b. (1T11)f6(1T11)h7
+17w. (1T12)f7(1T12)d6
+17b. (1T12)e7(1T12)d6
+18w. (1T13)d3(1T13)g6)
+15b. (0T15)h5(0T15)h4
+16w. (0T16)f7(0T16)d6
+16b. (0T16)e8(0T16)f8
+17w. (0T17)d6(0T15)e6)
+(8b. (0T8)d8(0T8)d7 {通向无穷}
+9w. (0T9)f4(0T9)d6
+9b. (0T9)d7(0T9)d6
+10w. (0T10)g5(0T10)f7
+10b. (0T10)e8(0T10)f7
+11w. (0T11)d3(0T11)f1
+11b. (0T11)d6(0T11)c7
+12w. (0T12)g2(0T12)g4
+12b. (0T12)b8(0T12)d7
+13w. (0T13)f1(0T13)g2
+13b. (0T13)c7(0T13)b6
+14w. (0T14)g2(0T9)g7
+14b. (0T14)b6(0T0)b6)
+(8b. (0T8)h8(0T8)f8 {意图是防止xf7}
+9w. (0T9)d3(0T9)e2
+9b. (0T9)d6(0T9)f4
+10w. (0T10)e3(0T10)f4
+10b. (0T10)d8(0T10)e7
+(11w. (0T11)e1(0T11)g1
+11b. (0T11)f6(0T11)e4
+12w. (0T12)e2(0T12)e1
+12b. (0T12)e4(0T12)g5
+13w. (0T13)f4(0T13)g5
+13b. (0T13)e7(0T13)g5
+14w. (0T14)g2(0T14)g3
+14b. (0T14)g5(0T10)c1
+15w. (-1T11)e2(-1T11)d1
+15b. (-1T11)c1(-1T11)f4
+16w. (-1T12)b1(-1T12)d2
+16b. (-1T12)f4(-1T12)g5
+17w. (-1T13)d1(-1T13)f3
+17b. (-1T13)f6(-1T13)e4)
+11w. (0T11)e1(0T11)d1!!
+11b. (0T11)f6(0T11)e4
+12w. (0T12)e2(0T12)e1
+12b. (0T12)e4(0T12)f2
+13w. (0T13)e1(0T13)f2
+13b. (0T13)e6(0T13)e5
+14w. (0T14)f2(0T14)e1
+14b. (0T14)e5(0T14)e4
+15w. (0T15)g5(0T15)e6
+15b. (0T15)e7(0T15)e6
+16w. (0T16)e1(0T11)e6
+16b. (1T11)e7(1T11)e6
+17w. (1T12)e2(1T12)e6
+17b. (1T12)f7(1T12)e6
+18w. (1T13)g5(1T13)e6)
+(8b. (0T8)d8(0T8)d7
+9w. (0T9)f4(0T9)d6
+9b. (0T9)d7(0T9)d6)
+(8b. (0T8)h8(0T8)f8
+9w. (0T9)d3(0T9)e2
+9b. (0T9)d6(0T9)f4
+10w. (0T10)e3(0T10)f4
+10b. (0T10)d8(0T10)e7
+11w. (0T11)e1(0T11)d1
+11b. (0T11)f6(0T11)e4
+12w. (0T12)e2(0T12)e1
+12b. (0T12)e4(0T12)f2
+13w. (0T13)e1(0T13)f2
+13b. (0T13)e6(0T13)e5
+14w. (0T14)f2(0T14)e1
+14b. (0T14)e5(0T14)e4
+15w. (0T15)g5(0T15)e6
+15b. (0T15)e7(0T15)e6
+16w. (0T16)e1(0T11)e6
+16b. (1T11)e7(1T11)e6
+17w. (1T12)g5(1T12)e6
+17b. (1T12)f7(1T12)e6
+18w. (1T13)e2(1T13)e6)
+(8b. (0T8)d8(0T8)e7
+9w. (0T9)f4(0T9)d6
+9b. (0T9)e7(0T9)d6
+10w. (0T10)g5(0T10)f7
+10b. (0T10)e8(0T10)f7
+11w. (0T11)d3(0T11)f1
+11b. (0T11)d6(0T11)c7
+12w. (0T12)g2(0T12)g4
+12b. (0T12)b8(0T12)d7
+13w. (0T13)f1(0T13)g2
+13b. (0T13)c7(0T13)b6
+14w. (0T14)g2(0T9)g7
+14b. (0T14)b6(0T0)b6)
+8b. (0T8)d6(0T8)f4
+9w. (0T9)e3(0T9)f4
+(9b. (0T9)d8(0T9)d7 {意图是保住这个回合的e3，以及后续可以到更好的位置}
+10w. (0T10)b1(0T10)d2
+(10b. (0T10)h7(0T10)h6
+11w. (0T11)g5(0T11)f7
+11b. (0T11)d7(0T11)f7
+12w. (0T12)d3(0T12)e2
+12b. (0T12)f7(0T12)d7
+13w. (0T13)d2(0T13)f3
+13b. (0T13)d7(0T13)d6
+14w. (0T14)f3(0T14)e5
+14b. (0T14)b8(0T14)d7
+15w. (0T15)e2(0T15)d3
+15b. (0T15)f6(0T15)e4
+16w. (0T16)d3(0T16)h3
+16b. (0T16)d7(0T16)f6
+17w. (0T17)h3(0T14)e6
+17b. (1T14)d6(1T14)e6
+18w. (1T15)e2(1T15)e6
+18b. (0T17)d6(0T14)a3
+19w. (-1T15)e5(-1T15)f7
+19b. (-1T15)f6(1T15)e6
+20w. (-1T16)f7(-1T16)d6 (1T16)f3(1T16)e5)
+10b. (0T10)f6(0T10)e4
+11w. (0T11)d2(0T11)e4
+11b. (0T11)d5(0T11)e4
+12w. (0T12)d3(0T12)e4
+12b. (0T12)d7(0T12)d5
+13w. (0T13)e4(0T13)e2
+13b. (0T13)h7(0T13)h5
+14w. (0T14)h1(0T14)f1
+14b. (0T14)d5(0T14)g2)
+9b. (0T9)d8(0T9)e7
+10w. (0T10)b1(0T10)d2
+(10b. (0T10)f6(0T10)e4 {黑棋试图阻止白棋穿越}
+11w. (0T11)d2(0T11)e4
+11b. (0T11)d5(0T11)e4
+12w. (0T12)d3(0T12)e4
+12b. (0T12)h7(0T12)h6
+13w. (0T13)g5(0T13)f3
+13b. (0T13)b8(0T13)d7
+14w. (0T14)e4(0T14)e2
+14b. (0T14)d7(0T14)f6
+15w. (0T15)f3(0T15)e5
+15b. (0T15)f6(0T15)d5
+(16w. (0T16)g2(0T16)g3!? {i did forget about Ne3+ but this forces black either setup a counter travel (complicated) or play Ne3+ losing a knight}
+16b. (0T16)e7(0T16)c7 {Travel to this board Q>>xe6
+    if fxe then 1) Qh5 Kd8
+2) Qg6
+    if Ne7 then 1) Qxf7#
+    if Kf8 then 1) Nd7 Kg8#
+2) Qxf7 Kxf7 3) Qe8# (hardmate)
+    if Kd8 then 1) Nxf7 Qxf7
+2) Qd6#
+
+knowing all this i can say that white is better in this position.
+
+also there can be N>>xe6  coming.
+
+white is better for sure})
+16w. (0T16)e5(0T16)c6
+(16b. (0T16)d5(0T16)e3 {如果不走，那么白棋直接穿越}
+(17w. (0T17)e2(0T17)e3
+17b. (0T17)b7(0T17)c6)
+17w. (0T17)f2(0T17)e3
+17b. (0T17)b7(0T17)c6
+18w. (0T18)e2(0T18)a6
+18b. (0T18)e7(0T18)d7)
+16b. (0T16)b7(0T16)c6
+17w. (0T17)e2(0T13)e6
+17b. (1T13)e7(1T13)e6
+18w. (1T14)e4(1T14)e6
+18b. (1T14)f7(1T14)e6
+19w. (1T15)g5(1T15)e6)
+10b. (0T10)b8(0T10)d7
+11w. (0T11)d3(0T11)e2
+11b. (0T11)e6(0T11)e5
+12w. (0T12)g5(0T12)e6
+12b. (0T12)e7(0T12)e6
+13w. (0T13)e2(0T9)e6
+13b. (1T9)d8(1T9)e7
+14w. (1T10)d3(1T10)h7
+(14b. (1T10)f6(1T10)h7 {这样不行}
+15w. (1T11)e6(1T11)c8)
+14b. (1T10)e7(1T10)e6
+15w. (1T11)g5(1T11)e6
+15b. (1T11)f7(1T11)e6
+16w. (1T12)h7(1T12)h8
+16b. (0T13)e6(0T10)h3
+17w. (-2T11)d3(-2T11)h3
+17b. (-2T11)e7(-2T11)f8
+18w. (-2T12)g5(-2T12)f3
+*

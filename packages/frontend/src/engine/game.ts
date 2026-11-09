@@ -21,7 +21,7 @@ import { type Logger } from '@engine/logger'
 import { getMoveArrowMaskFill, getMoveArrowPolygon, getStraightMoveArrowPolygon } from '@engine/moveArrow'
 import { PresentPainter } from '@engine/painters/presentPainter'
 import { getRecordGlyphColor4, normalizeRecordGlyphText } from '@engine/recordGlyph'
-import { buildGameRecordRows, type GameRecordCursor, type GameRecordMoveSegment, type GameRecordRow } from '@engine/record'
+import { buildGameRecordRows, formatRecoveryMove, type GameRecordCursor, type GameRecordMoveSegment, type GameRecordRow } from '@engine/record'
 import {
   DEFAULT_RECORD_MARKER_AUTHOR_ID,
   getRecordMarkerAuthorColor,
@@ -3161,7 +3161,7 @@ export class Game extends Disposable(Empty) {
       const result = lines.pop() ?? options.result ?? '*'
       return [
         ...lines,
-        '{ Recovery export: moves are raw source/target coordinates because the normal formatter failed. }',
+        `{ ${FiveDPGN.RECOVERY_EXPORT_COMMENT} }`,
         ...(body.trim() ? [body] : []),
         result,
       ].join('\n') + '\n'
@@ -5365,7 +5365,6 @@ export class Game extends Disposable(Empty) {
 }
 
 const AXIS_VIEW_FILE_LABELS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const
-const RECOVERY_FILE_LABELS = 'abcdefghijklmnopqrstuvwxyz'
 
 function clampBoardAxisCoord(value: number, max: number): number {
   if (! Number.isFinite(value)) return 0
@@ -5399,15 +5398,6 @@ function formatRecoveryTurnSerial(actionIndex: number): string {
   const turn = Math.floor(actionIndex / 2) + 1
   const player = actionIndex % 2 === 0 ? 'w' : 'b'
   return `${turn}${player}.`
-}
-
-function formatRecoveryMove({ from, to }: Move, boardSize: BoardSize): string {
-  return `${formatRecoveryCoord(from, boardSize)}${formatRecoveryCoord(to, boardSize)}`
-}
-
-function formatRecoveryCoord({ l, t, x, y }: Coord, { height }: BoardSize): string {
-  const file = RECOVERY_FILE_LABELS[x] ?? `x${x}`
-  return `(${l}T${t})${file}${height - y}`
 }
 
 function formatRecoveryComments(comments: readonly string[] | undefined): string[] {
