@@ -567,11 +567,13 @@ export const StudyPatchSchema = z.discriminatedUnion('type', [
     branchId: z.string(),
     position: StudyPositionSchema,
     action: StudyActionNodeSchema,
+    annotations: z.array(StoredRecordAnnotationSchema).optional(),
   }),
   z.object({
     type: z.literal('create-branch'),
     branch: StudyBranchSchema,
     actions: z.array(StudyActionNodeSchema),
+    annotations: z.array(StoredRecordAnnotationSchema).optional(),
   }),
   z.object({
     type: z.literal('remove-future'),
@@ -601,6 +603,14 @@ export type StudyPatch = z.infer<typeof StudyPatchSchema>
 
 export const StudyCommandSchema = z.discriminatedUnion('type', [
   z.object({
+    type: z.literal('save-analysis'),
+    requestId: z.string().min(1).max(100),
+    position: StudyPositionSchema,
+    actions: z.array(ActionSchema).min(1).max(12),
+    mode: z.enum(['line', 'next']),
+    source: z.string().trim().min(1).max(512),
+  }),
+  z.object({
     type: z.literal('submit-action'),
     position: StudyPositionSchema,
     action: ActionSchema,
@@ -628,6 +638,8 @@ export const StudyCommandSchema = z.discriminatedUnion('type', [
 ])
 
 export type StudyCommand = z.infer<typeof StudyCommandSchema>
+export type StudyAnalysisSaveCommand = Extract<StudyCommand, { type: 'save-analysis' }>
+export type StudyAnalysisSaveRequest = Omit<StudyAnalysisSaveCommand, 'requestId'>
 
 export const CreateStudyRoomRequestSchema = z.object({
   userId: z.string().optional(),
@@ -720,6 +732,7 @@ export const StudyStateEventSchema = z.object({
   room: StudyRoomSchema,
   presence: z.array(StudyPresenceSchema),
   chat: z.array(ChatMessageSchema),
+  capabilities: z.object({ analysisSave: z.boolean() }).optional(),
 })
 
 export type StudyStateEvent = z.infer<typeof StudyStateEventSchema>
@@ -736,9 +749,17 @@ export const StudyCommandRejectedEventSchema = z.object({
   type: z.literal('command-rejected'),
   reason: z.enum(['permission-denied', 'target-not-found', 'conflict', 'unsupported']),
   currentVersion: z.number().int().nonnegative(),
+  requestId: z.string().optional(),
 })
 
 export type StudyCommandRejectedEvent = z.infer<typeof StudyCommandRejectedEventSchema>
+
+export const StudyAnalysisSavedEventSchema = z.object({
+  type: z.literal('analysis-saved'),
+  requestId: z.string(),
+  position: StudyPositionSchema,
+  version: z.number().int().nonnegative(),
+})
 
 export const StudyPresenceEventSchema = z.object({
   type: z.literal('presence'),
@@ -758,6 +779,7 @@ export const StudyRoomEventSchema = z.discriminatedUnion('type', [
   StudyStateEventSchema,
   StudyPatchEventSchema,
   StudyCommandRejectedEventSchema,
+  StudyAnalysisSavedEventSchema,
   StudyPresenceEventSchema,
   ChatMessageEventSchema,
 ])

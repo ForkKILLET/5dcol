@@ -1165,12 +1165,13 @@ function handleStudyClientEvent({
 
   switch (event.type) {
     case 'command': {
+      const requestId = event.command.type === 'save-analysis' ? event.command.requestId : undefined
       if (requiresExistingStudyEditPermission(event.command) && ! canEditStudyRoom(room, user.id)) {
-        sendStudyCommandRejected(socket, 'permission-denied', room)
+        sendStudyCommandRejected(socket, 'permission-denied', room, requestId)
         return
       }
       if (event.baseVersion > room.version) {
-        sendStudyCommandRejected(socket, 'conflict', room)
+        sendStudyCommandRejected(socket, 'conflict', room, requestId)
         return
       }
 
@@ -1178,7 +1179,13 @@ function handleStudyClientEvent({
         createEntityId: createStudyEntityId,
       })
       if ('reason' in result) {
-        sendStudyCommandRejected(socket, result.reason, room)
+        sendStudyCommandRejected(socket, result.reason, room, requestId)
+        return
+      }
+      if ('reuse' in result) {
+        if (requestId) socket.send(JSON.stringify({
+          type: 'analysis-saved', requestId, position: result.reuse, version: room.version,
+        } satisfies StudyRoomEvent))
         return
       }
 
@@ -1191,6 +1198,12 @@ function handleStudyClientEvent({
         version: room.version,
         patch,
       })
+      if (requestId && (patch.type === 'append-action' || patch.type === 'create-branch')) {
+        socket.send(JSON.stringify({
+          type: 'analysis-saved', requestId, version: room.version,
+          position: { type: 'after', actionId: patch.type === 'append-action' ? patch.action.id : patch.actions[0].id },
+        } satisfies StudyRoomEvent))
+      }
       if (memberChanged) broadcastStudyState(studySubscribers, studyPresence, chatMessages, room)
       break
     }
@@ -1350,6 +1363,7 @@ function sendStudyState(
 ) {
   const event: StudyRoomEvent = {
     type: 'study-state',
+    capabilities: { analysisSave: true },
     room,
     presence: getStudyPresenceList(studyPresence, room.id),
     chat: getStudyChatMessages(chatMessages, room.id),
@@ -1361,11 +1375,13 @@ function sendStudyCommandRejected(
   socket: WebSocketLike,
   reason: 'permission-denied' | 'target-not-found' | 'conflict' | 'unsupported',
   room: StudyRoom,
+  requestId?: string,
 ) {
   const event: StudyRoomEvent = {
     type: 'command-rejected',
     reason,
     currentVersion: room.version,
+    requestId,
   }
   socket.send(JSON.stringify(event))
 }

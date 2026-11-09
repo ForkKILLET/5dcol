@@ -1,4 +1,4 @@
-import { Action, type Action as CoreAction } from '@5dcol/core'
+import { Action, GameState, type Action as CoreAction } from '@5dcol/core'
 import type {
   StudyActionNode,
   StudyBranch,
@@ -13,6 +13,7 @@ export type StudyCommandRejectedReason = 'permission-denied' | 'target-not-found
 
 export type StudyCommandPatchResult =
   | { patch: StudyPatch }
+  | { reuse: StudyPosition }
   | { reason: StudyCommandRejectedReason }
 
 export interface StudyDocumentMutationOptions {
@@ -40,6 +41,8 @@ export function createStudyPatchFromCommand(
   options: StudyDocumentMutationOptions = {},
 ): StudyCommandPatchResult {
   switch (command.type) {
+    case 'save-analysis':
+      return createStudyAnalysisPatch(room.document, authorId, command, options)
     case 'submit-action':
       return createSubmitStudyActionPatch(room.document, authorId, command.position, command.action, options)
     case 'remove-future':
@@ -94,12 +97,14 @@ export function applyStudyPatchToStudyRoom(
       if (! branch) break
       branch.actionIds.push(patch.action.id)
       room.document.actions.push(patch.action)
+      room.document.annotations.push(...(patch.annotations ?? []))
       room.document.updatedAt = now
       break
     }
     case 'create-branch':
       room.document.branches.push(patch.branch)
       room.document.actions.push(...patch.actions)
+      room.document.annotations.push(...(patch.annotations ?? []))
       room.document.updatedAt = now
       break
     case 'remove-future': {
@@ -183,6 +188,123 @@ export function isSameStudyPosition(a: StudyPosition, b: StudyPosition): boolean
   return a.type === 'head'
     ? b.type === 'head' && a.branchId === b.branchId
     : b.type === 'after' && a.actionId === b.actionId
+}
+
+function createStudyAnalysisPatch(
+  document: StudyDocument,
+  authorId: string,
+  command: Extract<StudyCommand, { type: 'save-analysis' }>,
+  options: StudyDocumentMutationOptions,
+): StudyCommandPatchResult {
+  const target = resolveStudyPosition(document, command.position)
+  if (! target) return { reason: 'target-not-found' }
+  if (command.actions.length === 0 || command.actions.length > 12
+    || !command.source.trim() || command.source.length > 512) return { reason: 'unsupported' }
+  const actions = command.mode === 'next' ? command.actions.slice(0, 1) : command.actions
+  // Validate every complete action before allocating IDs or changing the document.
+  try {
+    const state = getStudyStateAtPosition(document, command.position)
+    if (! state) return { reason: 'target-not-found' }
+    actions.reduce((current, action) => GameState.applyLegalAction(current, action), state)
+  }
+  catch {
+    return { reason: 'conflict' }
+  }
+
+  const next = getStudyActionAt(document, target.branch, target.actionIndex)
+  if (command.mode === 'next' && next && Action.isSame(next.action, actions[0])) {
+    return { reuse: { type: 'after', actionId: next.id } }
+  }
+  const append = command.mode === 'next' && target.actionIndex === target.branch.actionIds.length
+  if (! append) {
+    const reuse = findStudyAnalysisContinuation(document, command.position, actions, command.mode === 'line')
+    if (reuse) return { reuse }
+  }
+
+  const branchId = append ? target.branch.id : createStudyEntityId('branch', options)
+  const nodes = actions.map(action => createStudyActionNode(branchId, authorId, structuredClone(action), options))
+  const now = getNow(options)
+  const annotations: StudyDocument['annotations'] = [{
+    id: `analysis:${nodes[0].id}`,
+    type: 'comment',
+    target: { type: 'action', actionId: nodes[0].id, position: 'after' },
+    authorId,
+    text: command.source.trim(),
+    createdAt: now,
+    updatedAt: now,
+  }]
+  return append
+    ? { patch: { type: 'append-action', branchId, position: command.position, action: nodes[0], annotations } }
+    : {
+        patch: {
+          type: 'create-branch',
+          branch: { id: branchId, parent: command.position, actionIds: nodes.map(node => node.id), createdAt: now },
+          actions: nodes,
+          annotations,
+        },
+      }
+}
+
+function getStudyStateAtPosition(document: StudyDocument, position: StudyPosition): GameState | null {
+  let target = resolveStudyPosition(document, position)
+  const visited = new Set<string>()
+  const byId = new Map(document.actions.map(node => [node.id, node]))
+  const chunks: CoreAction[][] = []
+  while (target) {
+    if (visited.has(target.branch.id)) return null
+    visited.add(target.branch.id)
+    const actions: CoreAction[] = []
+    for (const id of target.branch.actionIds.slice(0, target.actionIndex)) {
+      const node = byId.get(id)
+      if (!node || node.branchId !== target.branch.id) return null
+      actions.push(node.action)
+    }
+    chunks.push(actions)
+    if (!target.branch.parent) {
+      return target.branch.id === document.rootBranchId
+        ? GameState.create(chunks.reverse().flat(), [], document.initialMultiverse)
+        : null
+    }
+    target = resolveStudyPosition(document, target.branch.parent)
+  }
+  return null
+}
+
+function findStudyAnalysisContinuation(
+  document: StudyDocument,
+  position: StudyPosition,
+  actions: readonly CoreAction[],
+  exact: boolean,
+): StudyPosition | null {
+  let target = resolveStudyPosition(document, position)
+  const normalized = new Set<string>()
+  while (target?.actionIndex === 0 && target.branch.parent) {
+    if (normalized.has(target.branch.id)) return null
+    normalized.add(target.branch.id)
+    target = resolveStudyPosition(document, target.branch.parent)
+  }
+  if (!target) return null
+  const queue = [target]
+  const visited = new Set<string>()
+  for (const current of queue) {
+    if (visited.has(current.branch.id)) continue
+    visited.add(current.branch.id)
+    const remaining = current.branch.actionIds.length - current.actionIndex
+    if ((exact ? remaining === actions.length : remaining >= actions.length)
+      && actions.every((action, offset) => {
+        const node = getStudyActionAt(document, current.branch, current.actionIndex + offset)
+        return node && Action.isSame(node.action, action)
+      })) {
+      return { type: 'after', actionId: current.branch.actionIds[current.actionIndex] }
+    }
+    const fork: StudyPosition = current.actionIndex === 0
+      ? { type: 'head', branchId: current.branch.id }
+      : { type: 'after', actionId: current.branch.actionIds[current.actionIndex - 1] }
+    for (const branch of document.branches) {
+      if (branch.parent && isSameStudyPosition(branch.parent, fork)) queue.push({ branch, actionIndex: 0 })
+    }
+  }
+  return null
 }
 
 function createSubmitStudyActionPatch(
