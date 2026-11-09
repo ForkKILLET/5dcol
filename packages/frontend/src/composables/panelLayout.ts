@@ -206,9 +206,18 @@ export function usePanelLayout({
     return findPanelLocation(id) !== null
   }
 
-  function setPanelOpen(id: GamePanelId, open: boolean) {
+  function setPanelOpen(id: GamePanelId, open: boolean, initialSize?: Partial<Pick<GamePanelGroup, 'height' | 'width'>>) {
+    const wasVisible = isPanelVisible(id)
     if (open) showPanel(id)
     else hidePanel(id)
+    if (!open || wasVisible || !initialSize) return
+    const location = findPanelLocation(id)
+    if (!location) return
+    if (initialSize.width !== undefined) setGroupWidth(location.side, location.group.id, initialSize.width)
+    if (initialSize.height !== undefined && Number.isFinite(initialSize.height)) {
+      location.group.height = clampRatio(initialSize.height)
+      normalizeSideGroupLayout(location.side)
+    }
   }
 
   function togglePanel(id: GamePanelId): boolean {

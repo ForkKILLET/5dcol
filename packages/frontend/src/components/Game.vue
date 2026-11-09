@@ -13,6 +13,7 @@ import {
   type MatchRoomSettings,
   type MatchRoomStatus,
   type StudyBoardFocus,
+  type StudyAnalysisSaveRequest,
   type StudyCommand,
   type StudyDocument,
   type StudyFollowMode,
@@ -22,6 +23,7 @@ import {
   type StudyPosition,
   type StudyRoom,
 } from '@5dcol/shared/protocol'
+import { isSameStudyPosition } from '@5dcol/shared/studyDocument'
 
 import { Color4 } from '@engine/basic'
 import { Animations, ButtonColors, Colors, Sizes, type ButtonColorPreset } from '@engine/constant'
@@ -89,6 +91,11 @@ import MembersPanel from './MembersPanel.vue'
 import MinimapPanel from './MinimapPanel.vue'
 import RecordPanel from './RecordPanel.vue'
 import EnginePanel from './EnginePanel.vue'
+import EngineOpponentPanel from './EngineOpponentPanel.vue'
+import { EngineMatchSession, type EngineMatchSnapshot } from '@/analysis/engineMatch'
+import { StudyAnalysisSaveSession } from '@/analysis/studySave'
+import { isSameAnalysisBranch, type AnalysisBranch } from '@/analysis/branch'
+import { KairosProvider } from '@/analysis/kairos/provider'
 import RecoveryDialog from './RecoveryDialog.vue'
 import RoomManagePanel from './RoomManagePanel.vue'
 import SettingsDialog from './SettingsDialog.vue'
@@ -209,9 +216,24 @@ const viewPlayer = useStorageRef<Player>(VIEW_PLAYER_STORAGE_KEY, Player.W, {
 const gameSettings = useGameSettings()
 const clockAvailable = computed(() => gameStarted.value && onlineSession.value !== null && onlineClock.value !== null)
 const enginePosition = shallowRef<CoreGameState | null>(null)
+const engineBranch = shallowRef<AnalysisBranch | null>(null)
+const localEngineOpponent = computed(() => {
+  const opponent = activeLocalVersus.value?.opponent
+  return opponent?.type === 'engine' ? opponent : null
+})
+const engineMatchSnapshot = shallowRef<EngineMatchSnapshot>({ phase: 'idle', error: null })
+let engineMatchSession: EngineMatchSession | null = null
+const onlineAnalysisSaveAvailable = ref(false)
+const onlineAnalysisSaving = ref(false)
+const engineSaveDisabledReason = computed(() => {
+  if (!activeOnlineStudy.value) return ''
+  if (onlineConnectionStatus.value !== 'connected') return t('online.reconnecting')
+  if (!onlineAnalysisSaveAvailable.value) return t('engine.error.serverVersion')
+  return onlineAnalysisSaving.value ? t('engine.saving') : ''
+})
 const panelLayout = usePanelLayout({
   clockAvailable,
-  engineAvailable: computed(() => gameStarted.value && activeLocalStudy.value !== null),
+  engineAvailable: computed(() => gameStarted.value && (activeLocalStudy.value !== null || activeOnlineStudy.value !== null || localEngineOpponent.value !== null)),
   onlineStudyActive: computed(() => activeOnlineStudy.value !== null),
   viewportHeight,
   viewportWidth,
@@ -242,6 +264,9 @@ let onlineReconnectTimer: number | null = null
 let clockTimer: number | null = null
 let onlineRoomStateSubscription: MatchRoomStateSubscription | null = null
 let onlineStudyStateSubscription: StudyRoomStateSubscription | null = null
+let studyAnalysisSaveSession: StudyAnalysisSaveSession | null = null
+let onlineStudySubscriptionGeneration = 0
+let onlineStudyReconnectTimer: number | null = null
 let onlineStudySubmitPending = false
 let onlineStudyPresenceSignature = ''
 let gameResizeObserver: ResizeObserver | null = null
@@ -321,6 +346,7 @@ const {
   deleteGame: deleteLocalVersusGame,
   getGame: getLocalVersusGame,
   renameGame: renameLocalVersusGame,
+  setOpponent: setLocalVersusOpponent,
   summaries: localVersusSummaries,
   touchGame: touchLocalVersusGame,
 } = useLocalVersus()
@@ -958,11 +984,14 @@ function importFiveDPGNGlyphTemplates(input: string) {
 
 function updateRecord(request: GameExportRequest) {
   enginePosition.value = game?.getAnalysisState() ?? null
+  const branch = game?.getAnalysisBranch() ?? null
+  if (!isSameAnalysisBranch(engineBranch.value, branch)) engineBranch.value = branch
   recordText.value = request.text
   recordActions.value = request.actions
   recordHasPendingMoves.value = request.hasPendingMoves
   recordCurrentActionIndex.value = request.currentActionIndex
   recordCurrentCursor.value = request.currentCursor
+  syncEngineMatch()
   syncOnlineStudyPresence(request.currentCursor)
 
   if (game && activeLocalStudy.value) {
@@ -978,6 +1007,30 @@ function updateRecord(request: GameExportRequest) {
   if (activeLocalVersus.value) {
     touchLocalVersusGame(activeLocalVersus.value.id)
   }
+}
+
+function syncEngineMatch() {
+  const local = activeLocalVersus.value
+  engineMatchSession?.setPosition(enginePosition.value, `${local?.id}:${recordCurrentCursor.value.recordLineId}:${recordCurrentActionIndex.value}`, Boolean(game?.canEnginePlay()))
+}
+
+function setEngineOpponentPaused(paused: boolean) {
+  const local = activeLocalVersus.value
+  if (!local || local.opponent.type !== 'engine') return
+  setLocalVersusOpponent(local.id, { ...local.opponent, paused })
+  activeLocalVersus.value = getLocalVersusGame(local.id)
+  engineMatchSession?.setPaused(paused)
+}
+
+function takeOverEngineOpponent() {
+  const local = activeLocalVersus.value
+  if (!local) return
+  engineMatchSession?.dispose()
+  engineMatchSession = null
+  setLocalVersusOpponent(local.id, { type: 'human' })
+  activeLocalVersus.value = getLocalVersusGame(local.id)
+  game?.refreshPlayerControllers()
+  game?.setAutoSwitchViewPlayer(gameSettings.autoSwitchViewPlayer)
 }
 
 function updateWorkspace(workspace: GameWorkspaceState) {
@@ -1929,6 +1982,12 @@ function rollbackToRecordCursor(
   ) setOnlineStudyFollowUser(null)
   if (sound) playUISound()
   game?.rollbackToRecordCursor(cursor)
+}
+
+function focusEnginePosition(position: StudyPosition) {
+  if (recordHasPendingMoves.value) return
+  const cursor = resolveRecordCursorTarget(game?.getRecordCursorFromStudyPosition(position))
+  if (cursor) rollbackToRecordCursor(cursor)
 }
 
 function isRecordCursor(row: GameRecordRow): row is GameRecordCursor {
@@ -2907,13 +2966,14 @@ function startLocalGame(
     logger,
     debug: query.get('debug') === '1',
     storageKey: localVersus.storageKey,
+    getPlayerController: player => localEngineOpponent.value?.player === player ? 'engine' : 'human',
     onToolbarChange: buttons => {
       toolbarButtons.value = buttons
     },
     onRecordChange: updateRecord,
     onStatusChange: updateGameStatus,
-    viewPlayer: viewPlayer.value,
-    autoSwitchViewPlayer: safeModeActive.value ? false : gameSettings.autoSwitchViewPlayer,
+    viewPlayer: localEngineOpponent.value ? (localEngineOpponent.value.player === Player.W ? Player.B : Player.W) : viewPlayer.value,
+    autoSwitchViewPlayer: safeModeActive.value || localEngineOpponent.value !== null ? false : gameSettings.autoSwitchViewPlayer,
     showMoveTravelAnimation: safeModeActive.value ? false : gameSettings.showMoveTravelAnimation,
     fiveDPGNOptions: gameSettings.fiveDPGN,
     squareMarkerDisplayMode: gameSettings.squareMarkerDisplayMode,
@@ -2935,10 +2995,20 @@ function startLocalGame(
     onFatalError: handleGameFatalError,
     onRenderHealthy: markRecoveryHealthy,
   })
+  const opponent = localEngineOpponent.value
+  if (opponent) {
+    const localGame = game
+    engineMatchSession = new EngineMatchSession(new KairosProvider(), opponent,
+      snapshot => { engineMatchSnapshot.value = snapshot },
+      (action, position) => game === localGame && localGame.playEngineAction(action, position),
+      () => localGame.cancelEngineAction(),
+    )
+  }
   gameStarted.value = true
   syncGameInputState()
   game.start()
   syncGameViewportInsets()
+  if (opponent) panelLayout.setPanelOpen('engine', true, { width: 280, height: 0.24 })
 }
 
 function startStudyGame(
@@ -3008,6 +3078,9 @@ function startStudyGame(
       : undefined,
     onStudyActionSubmitRequest: source.kind === 'online'
       ? (action, position) => submitOnlineStudyAction(source.serverAddress, source.roomId, action, position)
+      : undefined,
+    onStudyAnalysisSaveRequest: source.kind === 'online'
+      ? request => saveOnlineStudyAnalysis(source.serverAddress, source.roomId, request)
       : undefined,
   })
   gameStarted.value = true
@@ -3324,16 +3397,25 @@ function startOnlineStudyStateSubscription(
   userId: string | null,
 ) {
   stopOnlineStudyStateSubscription()
+  const generation = onlineStudySubscriptionGeneration
   const client = new MatchClient(serverAddress)
+  studyAnalysisSaveSession = new StudyAnalysisSaveSession(command => sendOnlineStudyCommand(serverAddress, roomId, command))
   onlineStudyStateSubscription = client.subscribeStudyState(
     roomId,
     userId,
     (event) => {
       const current = activeOnlineStudy.value
-      if (! current || current.serverAddress !== serverAddress || current.roomId !== roomId) return
+      if (generation !== onlineStudySubscriptionGeneration || ! current
+        || current.serverAddress !== serverAddress || current.roomId !== roomId) return
 
       switch (event.type) {
         case 'study-state':
+          if (event.room.version < current.version) return
+          if (event.room.version > current.version) {
+            const workspaceId = getActiveStudyWorkspaceId()
+            game?.loadStudyDocument(event.room.document, { focus: false, workspace: workspaceId ? getStudyWorkspace(workspaceId) : null })
+          }
+          onlineAnalysisSaveAvailable.value = event.capabilities?.analysisSave ?? false
           onlineStudySubmitPending = false
           onlineStudySaveStatus.value = 'saved'
           onlineStudyMembers.value = event.room.members
@@ -3349,6 +3431,11 @@ function startOnlineStudyStateSubscription(
           break
         case 'study-patch':
           {
+            if (event.version <= current.version) return
+            if (event.version !== current.version + 1) {
+              void syncOnlineStudyState(serverAddress, roomId)
+              return
+            }
             const followPatch = onlineStudySubmitPending
               && isOnlineStudySubmitPatchByUser(event.patch, matchUserId.value)
             if (! game?.applyStudyPatch(event.patch, { followPatch })) {
@@ -3372,9 +3459,13 @@ function startOnlineStudyStateSubscription(
           }
           break
         case 'command-rejected':
+          studyAnalysisSaveSession?.receive(event)
           onlineStudySubmitPending = false
           onlineStudySaveStatus.value = 'failed'
           void syncOnlineStudyState(serverAddress, roomId)
+          break
+        case 'analysis-saved':
+          studyAnalysisSaveSession?.receive(event)
           break
         case 'presence':
           upsertOnlineStudyPresence(event.presence)
@@ -3386,18 +3477,62 @@ function startOnlineStudyStateSubscription(
     },
     {
       onOpen: () => {
+        if (generation !== onlineStudySubscriptionGeneration) return
         onlineConnectionStatus.value = 'connected'
         onlineError.value = ''
         onlineStudyPresenceSignature = ''
         syncOnlineStudyPresence(recordCurrentCursor.value)
       },
       onError: () => {
+        if (generation !== onlineStudySubscriptionGeneration) return
+        studyAnalysisSaveSession?.cancel('Connection closed')
+        onlineAnalysisSaveAvailable.value = false
         onlineStudySubmitPending = false
         if (onlineStudySaveStatus.value === 'saving') onlineStudySaveStatus.value = 'failed'
         onlineConnectionStatus.value = 'reconnecting'
+        if (onlineStudyReconnectTimer === null) {
+          onlineStudyReconnectTimer = window.setTimeout(() => {
+            onlineStudyReconnectTimer = null
+            void syncOnlineStudyState(serverAddress, roomId).then(() => {
+              if (generation === onlineStudySubscriptionGeneration) startOnlineStudyStateSubscription(serverAddress, roomId, userId)
+            })
+          }, ONLINE_RECONNECT_DELAY_MS)
+        }
       },
     },
   )
+}
+
+async function saveOnlineStudyAnalysis(
+  serverAddress: string,
+  roomId: string,
+  request: StudyAnalysisSaveRequest,
+): Promise<boolean> {
+  const current = activeOnlineStudy.value
+  const session = studyAnalysisSaveSession
+  if (!current || current.serverAddress !== serverAddress || current.roomId !== roomId
+    || !session || engineSaveDisabledReason.value || onlineStudySubmitPending) return false
+  onlineAnalysisSaving.value = true
+  try {
+    const savedPosition = await session.save(request)
+    if (session !== studyAnalysisSaveSession) return false
+    onlineStudySaveStatus.value = 'saved'
+    const currentPosition = game?.getStudyPositionForRecordCursor(recordCurrentCursor.value)
+    if (currentPosition && isSameStudyPosition(currentPosition, request.position) && !recordHasPendingMoves.value) {
+      const cursor = resolveRecordCursorTarget(game?.getRecordCursorFromStudyPosition(savedPosition))
+      if (!cursor) throw new Error('The saved analysis position no longer exists')
+      rollbackToRecordCursor(cursor, { sound: false })
+    }
+    return true
+  }
+  catch (error) {
+    if (session === studyAnalysisSaveSession) onlineStudySaveStatus.value = 'failed'
+    logger.error(String(error))
+    throw new Error(t('engine.error.save'))
+  }
+  finally {
+    if (session === studyAnalysisSaveSession) onlineAnalysisSaving.value = false
+  }
 }
 
 function submitOnlineStudyAction(
@@ -3445,9 +3580,9 @@ function isOnlineStudySubmitPatchByUser(patch: StudyPatch, userId: string | null
   if (! userId) return false
   switch (patch.type) {
     case 'append-action':
-      return patch.action.authorId === userId
+      return !patch.annotations?.length && patch.action.authorId === userId
     case 'create-branch':
-      return patch.actions.some(action => action.authorId === userId)
+      return !patch.annotations?.length && patch.actions.some(action => action.authorId === userId)
     case 'remove-future':
     case 'upsert-annotation':
     case 'delete-annotation':
@@ -3458,6 +3593,13 @@ function isOnlineStudySubmitPatchByUser(patch: StudyPatch, userId: string | null
 }
 
 function stopOnlineStudyStateSubscription() {
+  onlineStudySubscriptionGeneration += 1
+  if (onlineStudyReconnectTimer !== null) window.clearTimeout(onlineStudyReconnectTimer)
+  onlineStudyReconnectTimer = null
+  studyAnalysisSaveSession?.cancel()
+  studyAnalysisSaveSession = null
+  onlineAnalysisSaveAvailable.value = false
+  onlineAnalysisSaving.value = false
   onlineStudySubmitPending = false
   onlineStudySaveStatus.value = 'saved'
   onlineStudyPresenceSignature = ''
@@ -3472,11 +3614,13 @@ function stopOnlineStudyStateSubscription() {
 }
 
 async function syncOnlineStudyState(serverAddress: string, roomId: string) {
+  const generation = onlineStudySubscriptionGeneration
   try {
     const client = new MatchClient(serverAddress)
     const state = await client.getStudyState(roomId)
     const current = activeOnlineStudy.value
-    if (! current || current.serverAddress !== serverAddress || current.roomId !== roomId) return
+    if (generation !== onlineStudySubscriptionGeneration || ! current
+      || current.serverAddress !== serverAddress || current.roomId !== roomId || state.room.version < current.version) return
     onlineStudySubmitPending = false
     if (onlineStudySaveStatus.value !== 'failed') onlineStudySaveStatus.value = 'saved'
     activeOnlineStudy.value = {
@@ -3488,11 +3632,12 @@ async function syncOnlineStudyState(serverAddress: string, roomId: string) {
     onlineStudyMembers.value = state.room.members
     onlineStudyPresence.value = state.presence
     onlineStudyChatMessages.value = [...state.chat].sort((a, b) => a.createdAt - b.createdAt)
-    game?.loadStudyDocument(state.room.document, { focus: false })
+    const workspaceId = getActiveStudyWorkspaceId()
+    game?.loadStudyDocument(state.room.document, { focus: false, workspace: workspaceId ? getStudyWorkspace(workspaceId) : null })
     followOnlineStudyCurrentPresence()
-    onlineConnectionStatus.value = 'connected'
   }
   catch (err) {
+    if (generation !== onlineStudySubscriptionGeneration) return
     onlineConnectionStatus.value = 'reconnecting'
     onlineError.value = err instanceof Error ? err.message : String(err)
   }
@@ -3584,7 +3729,7 @@ function syncGameSettings() {
     stopAmbience()
     startAmbience()
   }
-  game?.setAutoSwitchViewPlayer(onlineRoomStatus.value !== null ? false : gameSettings.autoSwitchViewPlayer)
+  game?.setAutoSwitchViewPlayer(onlineRoomStatus.value !== null || localEngineOpponent.value !== null ? false : gameSettings.autoSwitchViewPlayer)
   game?.setShowMoveTravelAnimation(gameSettings.showMoveTravelAnimation)
   game?.setFiveDPGNOptions(gameSettings.fiveDPGN)
   game?.setSquareMarkerDisplayMode(gameSettings.squareMarkerDisplayMode)
@@ -3623,6 +3768,8 @@ function getFiveDPGNSite(): string {
 }
 
 function getFiveDPGNPlayerName(player: Player): string {
+  const opponent = localEngineOpponent.value
+  if (opponent?.player === player) return `Kairos (level ${opponent.skillLevel})`
   const seat = onlineRoomSeats.value?.find(seat => seat?.player === player)
   if (seat) return seat.nickname || 'Anonymous'
   return player === Player.W ? 'White' : 'Black'
@@ -3680,6 +3827,8 @@ function clearSavedGameState() {
 function returnToMainMenu(
   { clearSave = true, forfeit = false }: { clearSave?: boolean, forfeit?: boolean } = {},
 ) {
+  engineMatchSession?.dispose()
+  engineMatchSession = null
   const currentOnlineSession = onlineSession.value
   if (currentOnlineSession && onlineRoomStatus.value === 'waiting') {
     void leaveWaitingOnlineRoom(currentOnlineSession)
@@ -3911,6 +4060,8 @@ onMounted(() => {
   void init()
 })
 onUnmounted(() => {
+  engineMatchSession?.dispose()
+  engineMatchSession = null
   window.removeEventListener('keydown', handleWindowKeyDown)
   window.removeEventListener('resize', handleWindowResize)
   window.visualViewport?.removeEventListener('resize', handleWindowResize)
@@ -4287,11 +4438,23 @@ watch([exportFormat, exportMode], () => {
               :empty-text="t('panel.minimapEmpty')"
               @focus-board="focusMinimapBoard"
             />
+            <EngineOpponentPanel
+              v-else-if="group.activePanelId === 'engine' && localEngineOpponent"
+              :opponent="localEngineOpponent" :snapshot="engineMatchSnapshot"
+              @toggle="setEngineOpponentPaused(!localEngineOpponent.paused)"
+              @retry="setEngineOpponentPaused(false)"
+              @takeover="takeOverEngineOpponent"
+              @min-height-change="updatePanelMinHeight('engine', $event)"
+            />
             <EnginePanel
-              v-else-if="group.activePanelId === 'engine' && activeLocalStudy"
+              v-else-if="group.activePanelId === 'engine' && (activeLocalStudy || activeOnlineStudy)"
               :game="game"
               :position="enginePosition"
-              :study-id="activeLocalStudy.id"
+              :branch="engineBranch"
+              :study-id="getActiveStudyWorkspaceId() ?? ''"
+              :save-disabled-reason="engineSaveDisabledReason"
+              :following="onlineStudyFollowUserId !== null"
+              @focus-position="focusEnginePosition"
               @min-height-change="updatePanelMinHeight('engine', $event)"
             />
             <RecordPanel

@@ -6,6 +6,7 @@ const CRASH_STATE_VERSION = 1
 const AUTO_SAFE_MODE_FAILURE_COUNT = 2
 
 const RECOVERABLE_UI_STORAGE_KEYS = [
+  '5dcol.engineAnalysisOptions',
   '5dcol.lastRoom',
   '5dcol.panelLayout',
   '5dcol.settings',

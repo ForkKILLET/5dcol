@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 const RECOVERABLE_KEYS = [
+  '5dcol.engineAnalysisOptions',
   '5dcol.lastRoom',
   '5dcol.panelLayout',
   '5dcol.settings',
@@ -10,6 +11,7 @@ const RECOVERABLE_KEYS = [
 
 test('safe mode bypasses interface state without deleting local studies', async ({ page }) => {
   await page.addInitScript(() => {
+    localStorage.setItem('5dcol.engineAnalysisOptions', JSON.stringify({ movetime: 500, multiPV: 2, previewRank: 2 }))
     localStorage.setItem('5dcol.lastRoom', JSON.stringify({
       kind: 'local-study',
       id: 'missing-study',
@@ -53,6 +55,7 @@ test('safe mode bypasses interface state without deleting local studies', async 
     keys.map(key => [key, localStorage.getItem(key)]),
   ), [...RECOVERABLE_KEYS, '5dcol.localStudies'])
   expect(stored['5dcol.viewPlayer']).toBe('black')
+  expect(stored['5dcol.engineAnalysisOptions']).toBe(JSON.stringify({ movetime: 500, multiPV: 2, previewRank: 2 }))
   expect(stored['5dcol.panelLayout']).toBe('{"broken":')
   expect(stored['5dcol.localStudies']).toBe(JSON.stringify({
     version: 1,
@@ -65,6 +68,7 @@ test('interface reset preserves local study documents', async ({ page }) => {
     if (sessionStorage.getItem('5dcol.e2e.recoverySeeded')) return
     sessionStorage.setItem('5dcol.e2e.recoverySeeded', '1')
     for (const key of [
+      '5dcol.engineAnalysisOptions',
       '5dcol.lastRoom',
       '5dcol.panelLayout',
       '5dcol.settings',

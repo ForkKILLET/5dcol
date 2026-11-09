@@ -149,7 +149,8 @@ ports, volumes, or networks.
 The hypercuboid checkmate algorithm is based on the implementation and ideas
 from [ftxi/5dchess_engine](https://github.com/ftxi/5dchess_engine).
 
-Local study analysis uses [Kairos](https://github.com/FirePlank/5d-chess-engine)
+Browser-based analysis in local and online studies, and local AI opponents, use
+[Kairos](https://github.com/FirePlank/5d-chess-engine)
 by FirePlank, through the WASM wrapper from
 [5D Chess Lab](https://github.com/FirePlank/5d-chess-lab). The unmodified engine
 binary is distributed under GPL-3.0-only, with its license, notices, matching

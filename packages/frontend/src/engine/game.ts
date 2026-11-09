@@ -1,7 +1,8 @@
 import { Action, Board, STANDARD_BOARD_SIZE, Player, Players as CorePlayers, Coord, GameState as CoreGameState, Line, Move, Multiverse, Piece, Pieces, type BoardSize, type CheckmateStatus, type CoordSpacelike } from '@5dcol/core'
 import * as FiveDPGN from '@5dcol/core/fiveDPGN'
 import { formatPosition } from '@5dcol/core/fiveDUCI'
-import type { StudyCommand, StudyDocument, StudyPatch, StudyPosition } from '@5dcol/shared/protocol'
+import { getAnalysisBranch, type AnalysisBranch } from '@/analysis/branch'
+import type { StudyAnalysisSaveRequest, StudyCommand, StudyDocument, StudyPatch, StudyPosition } from '@5dcol/shared/protocol'
 import { Disposable, Effect, Empty } from '@/utils'
 import { Color4, CubicBezier, Mat3, Rect, Scalar, Vec2, type Camera } from '@engine/basic'
 import { getBoardRenderLayers } from '@engine/board'
@@ -57,6 +58,7 @@ export interface GameContext {
   initialActions?: Action[]
   storageKey?: string | null
   localPlayer?: Player | null
+  getPlayerController?: (player: Player) => 'human' | 'engine'
   viewPlayer?: Player
   autoSwitchViewPlayer?: boolean
   showMoveTravelAnimation?: boolean
@@ -78,6 +80,7 @@ export interface GameContext {
   canFinishGame?: () => boolean
   isExternallyFinished?: () => boolean
   onStudyCommandRequest?: (command: StudyCommand) => boolean
+  onStudyAnalysisSaveRequest?: (request: StudyAnalysisSaveRequest) => Promise<boolean>
   onToolbarChange?: (buttons: GameToolbarButton[]) => void
   onRecordChange?: (request: GameExportRequest) => void
   onStatusChange?: (status: GameStatusView) => void
@@ -417,6 +420,7 @@ export class Game extends Disposable(Empty) {
   private remoteActionQueue: Action[] = []
   private remoteActionMoves: Move[] | null = null
   private remoteActionTargetSignature = ''
+  private engineActionMoves: Move[] | null = null
   private boardFocusPulse: BoardFocusPulse | null = null
   private boardActivationAnimation: BoardActivationAnimation | null = null
   private gameEndStatus: Exclude<CheckmateStatus, 'not-checkmate'> | null = null
@@ -494,6 +498,7 @@ export class Game extends Disposable(Empty) {
 
   public dispose() {
     this.gameDisposed = true
+    this.engineActionMoves = null
     this.clearMoveAnimation()
     this.setCanvasCursor('')
     super.dispose()
@@ -588,25 +593,89 @@ export class Game extends Disposable(Empty) {
     }
   }
 
+  public getAnalysisBranch(): AnalysisBranch | null {
+    return this.gameDisposed || this.recordRecoveryMode || this.ctx.toolbarMode !== 'study'
+      ? null : getAnalysisBranch(this.recordDocument, this.initialMultiverse)
+  }
+
+  public canEnginePlay(): boolean {
+    return !this.gameDisposed && !this.recordRecoveryMode && !this.isGameEnded()
+      && this.actionIndex === this.actions.length
+  }
+
+  public playEngineAction(action: Action, position: string): boolean {
+    const state = this.getAnalysisState()
+    if (!state || !this.canEnginePlay() || this.ctx.getPlayerController?.(this.player) !== 'engine'
+      || state.pendingMoves.length > 0 || this.isMoveAnimating() || this.engineActionMoves !== null
+      || formatPosition(state) !== position) return false
+    CoreGameState.applyLegalAction(state, action)
+    this.engineActionMoves = structuredClone(action.moves)
+    this.continueEngineActionAfterAnimation()
+    return true
+  }
+
+  public cancelEngineAction() {
+    if (this.engineActionMoves === null) return
+    this.engineActionMoves = null
+    this.pendingMoves = []
+    this.pendingMove = null
+    this.multiverse = this.multiverseCommitted
+    this.clearMoveAnimation()
+    this.deselectPiece()
+    this.syncCheckState()
+    this.refreshPlayerControllers()
+    this.persistGameState()
+  }
+
+  public refreshPlayerControllers() {
+    this.syncToolbarButtons()
+  }
+
   public setAnalysisPreview(action: Action | null) {
     this.analysisPreview = action && this.pendingMoves.length === 0
       ? { action, multiverse: this.multiverse, player: this.player }
       : null
   }
 
-  public saveAnalysisVariation(actions: Action[], position: string, source: string): boolean {
-    if (this.ctx.toolbarMode !== 'study' || this.ctx.onStudyCommandRequest || this.isOnlineGame()
+  public saveAnalysisVariation(
+    actions: Action[],
+    position: string,
+    source: string,
+    mode: 'line' | 'next',
+  ): boolean | Promise<boolean> {
+    if (this.ctx.toolbarMode !== 'study' || this.isOnlineGame()
       || this.pendingMoves.length > 0 || this.isMoveAnimating() || actions.length === 0) return false
     const state = this.getAnalysisState()
     if (! state || formatPosition(state) !== position) return false
-    // Validate the complete line before mutating the record document.
-    actions.reduce((current, action) => CoreGameState.applyLegalAction(current, action), state)
+    const savedActions = mode === 'next' ? actions.slice(0, 1) : actions
+    // Keep all moves of the next action together, and validate before mutating the record.
+    savedActions.reduce((current, action) => CoreGameState.applyLegalAction(current, action), state)
+    if (this.ctx.onStudyCommandRequest) {
+      const studyPosition = this.recordDocument.toStudyPosition(this.getCurrentRecordCursorTarget())
+      return studyPosition
+        ? this.ctx.onStudyAnalysisSaveRequest?.({ type: 'save-analysis', position: studyPosition, actions: savedActions, mode, source }) ?? false
+        : false
+    }
     const authorId = this.ctx.getRecordAuthorId?.()
-    const branchId = this.recordDocument.addVariationAtActiveCursor(actions, this.actionIndex, authorId)
+    if (mode === 'next') {
+      const line = this.recordDocument.getActiveLine()
+      const actionIndex = this.recordDocument.getActiveLineLocalActionIndex(this.actionIndex)
+      const nextAction = line.actions[actionIndex]
+      const target = this.recordDocument.insertActionAtActiveCursor(savedActions[0], this.actionIndex, authorId)
+      if (target) {
+        if (! nextAction) this.recordDocument.replaceActionComments(line.id, actionIndex, 'after', [source], { authorId })
+        return this.rollbackToRecordCursorTarget(target)
+      }
+    }
+
+    const existing = this.recordDocument.findVariationAtActiveCursor(
+      savedActions, this.actionIndex, mode === 'next' ? 'prefix' : 'exact',
+    )
+    if (existing) return this.rollbackToRecordCursorTarget(existing)
+    const branchId = this.recordDocument.addVariationAtActiveCursor(savedActions, this.actionIndex, authorId)
     if (branchId === null) return false
-    this.recordDocument.replaceActionComments(branchId, 0, 'before', [source], { authorId })
-    this.persistGameState()
-    return true
+    this.recordDocument.replaceActionComments(branchId, 0, 'after', [source], { authorId })
+    return this.rollbackToRecordCursorTarget({ recordLineId: branchId, recordActionIndex: 1 })
   }
 
   public deleteRecordFutureAtCursor(cursor: GameRecordCursor): boolean {
@@ -894,6 +963,13 @@ export class Game extends Disposable(Empty) {
     const targetActionIndex = this.recordDocument.getLinePrefixActions(target.recordLineId).length
       + target.recordActionIndex
     this.recordDocument.setActiveLine(target.recordLineId)
+    // Appending or branching cannot change the existing prefix at this cursor.
+    if (!followTarget && currentTarget && (patch.type === 'append-action' || patch.type === 'create-branch')) {
+      this.actions = actions
+      this.persistGameState()
+      this.syncToolbarButtons()
+      return true
+    }
     this.applyRecordActionPath(actions, targetActionIndex)
     return true
   }
@@ -1049,10 +1125,10 @@ export class Game extends Disposable(Empty) {
       activeRecordLineId: this.recordDocument.activeRecordLineId,
       nextRecordLineId: this.recordDocument.nextRecordLineId,
       multiverseCommitted: this.multiverseCommitted,
-      multiverse: this.multiverse,
+      multiverse: this.engineActionMoves === null ? this.multiverse : this.multiverseCommitted,
       player: this.player,
       actionIndex: this.actionIndex,
-      pendingMoves: this.pendingMoves.filter(pendingMove => ! pendingMove.isPass),
+      pendingMoves: this.engineActionMoves === null ? this.pendingMoves.filter(pendingMove => ! pendingMove.isPass) : [],
       workspace: this.getWorkspaceState(),
     }
 
@@ -1096,6 +1172,7 @@ export class Game extends Disposable(Empty) {
   ) {
     const targetActionIndex = Scalar.clamp(Math.floor(actionIndex), 0, actions.length)
     const state = CoreGameState.create(actions.slice(0, targetActionIndex), [], this.initialMultiverse)
+    this.engineActionMoves = null
     this.initialMultiverse = state.initialMultiverse
     this.multiverseCommitted = state.multiverseCommitted
     this.multiverse = state.multiverse
@@ -1133,7 +1210,8 @@ export class Game extends Disposable(Empty) {
   private canControlTurn(): boolean {
     if (this.isExternallyFinished()) return true
 
-    return (this.ctx.canControlOnlineGame?.() ?? true)
+    return this.ctx.getPlayerController?.(this.player) !== 'engine'
+      && (this.ctx.canControlOnlineGame?.() ?? true)
       && (
         this.ctx.localPlayer === undefined
         || this.ctx.localPlayer === null
@@ -2068,6 +2146,7 @@ export class Game extends Disposable(Empty) {
       this.renderer.flush()
       this.finalizeSubmittedMoveAfterAnimation()
       this.continueRemoteActionPlaybackAfterAnimation()
+      this.continueEngineActionAfterAnimation()
       if (! this.renderHealthyReported) {
         this.renderHealthyReported = true
         this.ctx.onRenderHealthy?.()
@@ -2901,6 +2980,16 @@ export class Game extends Disposable(Empty) {
     this.startNextRemoteAction()
   }
 
+  private continueEngineActionAfterAnimation() {
+    if (this.engineActionMoves === null || this.isMoveAnimating()) return
+    const move = this.engineActionMoves.shift()
+    if (move) this.createAnimatedPendingMove(move, { playSound: true, persist: false, notify: false })
+    else {
+      this.engineActionMoves = null
+      this.finalizeRemoteAction()
+    }
+  }
+
   private finalizeSubmitMoves() {
     if (! this.canSubmitMoves()) {
       this.submitRequestedDuringMoveAnimation = false
@@ -3219,6 +3308,7 @@ export class Game extends Disposable(Empty) {
 
     const targetActionIndex = Scalar.clamp(Math.floor(actionIndex), 0, this.actions.length)
     const state = CoreGameState.create(this.actions.slice(0, targetActionIndex), [], this.initialMultiverse)
+    this.engineActionMoves = null
     this.initialMultiverse = state.initialMultiverse
     this.multiverseCommitted = state.multiverseCommitted
     this.multiverse = state.multiverse
@@ -3259,6 +3349,7 @@ export class Game extends Disposable(Empty) {
       recordDocument?: RecordDocument
     } = {},
   ) {
+    this.engineActionMoves = null
     this.initialMultiverse = state.initialMultiverse
     this.actions = state.actions
     this.recordDocument = recordDocument ?? RecordDocument.create(state.actions)

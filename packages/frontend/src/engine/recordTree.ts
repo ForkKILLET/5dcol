@@ -330,8 +330,10 @@ export class RecordDocument {
     switch (patch.type) {
       case 'append-action':
         return this.applyAppendStudyActionPatch(patch)
+          && (patch.annotations?.every(annotation => this.upsertAnnotation(annotation)) ?? true)
       case 'create-branch':
         return this.applyCreateStudyBranchPatch(patch)
+          && (patch.annotations?.every(annotation => this.upsertAnnotation(annotation)) ?? true)
       case 'remove-future':
         return this.applyRemoveStudyFuturePatch(patch)
       case 'upsert-annotation':
@@ -737,6 +739,51 @@ export class RecordDocument {
     line.actionCreatedAts.push(Date.now())
     line.actionAuthorIds.push(undefined)
     return this.getLineFullActions(line.id)
+  }
+
+  public insertActionAtActiveCursor(action: Action, globalActionIndex: number, authorId?: string): RecordCursorTarget | null {
+    const line = this.getActiveLine()
+    const actionIndex = this.getActiveLineLocalActionIndex(globalActionIndex)
+    const target = { recordLineId: line.id, recordActionIndex: actionIndex + 1 }
+    const nextAction = line.actions[actionIndex]
+    // A different continuation needs a branch; never splice a turn into its history.
+    if (nextAction) return Action.isSame(nextAction, action) ? target : null
+
+    line.actions.push(structuredClone(action))
+    line.actionIds.push(createRecordEntityId('action'))
+    line.actionCreatedAts.push(Date.now())
+    line.actionAuthorIds.push(authorId)
+    return target
+  }
+
+  public findVariationAtActiveCursor(
+    actions: readonly Action[],
+    globalActionIndex: number,
+    match: 'exact' | 'prefix' = 'exact',
+  ): RecordCursorTarget | null {
+    if (actions.length === 0) return null
+    let line = this.getActiveLine()
+    let actionIndex = this.getActiveLineLocalActionIndex(globalActionIndex)
+    // A branch head and its parent's fork cursor are the same starting position.
+    while (actionIndex === 0 && line.parent) {
+      actionIndex = line.parent.beforeActionIndex
+      line = this.lines.get(line.parent.lineId)!
+    }
+    const find = (current: RecordLine, index: number): RecordCursorTarget | null => {
+      const remaining = current.actions.length - index
+      if ((match === 'prefix' ? remaining >= actions.length : remaining === actions.length)
+        && actions.every((action, offset) => Action.isSame(action, current.actions[index + offset]))) {
+        return { recordLineId: current.id, recordActionIndex: index + 1 }
+      }
+      for (const id of current.branchLineIdsBeforeAction.get(index) ?? []) {
+        const branch = this.lines.get(id)
+        if (!branch) continue
+        const target = find(branch, 0)
+        if (target) return target
+      }
+      return null
+    }
+    return find(line, actionIndex)
   }
 
   public addVariationAtActiveCursor(actions: Action[], globalActionIndex: number, authorId?: string): number | null {

@@ -4,6 +4,7 @@ import type { Action, Multiverse } from '@5dcol/core'
 import * as FiveDPGN from '@5dcol/core/fiveDPGN'
 import { GAME_STORAGE_KEY, getLocalStorage, isStoredGameState, type StoredGameState } from '@engine/gameState'
 import { RecordDocument } from '@engine/recordTree'
+import { LocalOpponentSchema, type LocalOpponent } from '@/analysis/opponent'
 import { readStorageJson, removeStorageValue, useStorageRef } from './storage'
 
 export const LOCAL_VERSUS_STORAGE_KEY = '5dcol.localVersusGames'
@@ -18,6 +19,7 @@ const StoredLocalVersusGameSchema = z.object({
   storageKey: z.string(),
   createdAt: z.number(),
   updatedAt: z.number(),
+  opponent: LocalOpponentSchema.default({ type: 'human' }),
 })
 
 const StoredLocalVersusSchema = z.object({
@@ -35,6 +37,7 @@ export interface LocalVersusSummary extends StoredLocalVersusGame {
 
 export interface CreateLocalVersusFromTextOptions {
   title?: string
+  opponent?: LocalOpponent
 }
 
 export interface VersusImportedSource {
@@ -72,7 +75,7 @@ export function useLocalVersus() {
       .map(toLocalVersusSummary)
   ))
 
-  function createGame(title = 'Local game'): LocalVersusSummary {
+  function createGame(title = 'Local game', opponent: LocalOpponent = { type: 'human' }): LocalVersusSummary {
     const now = Date.now()
     const id = createLocalVersusId()
     const game: StoredLocalVersusGame = {
@@ -81,6 +84,7 @@ export function useLocalVersus() {
       storageKey: `${LOCAL_VERSUS_GAME_STORAGE_PREFIX}${id}`,
       createdAt: now,
       updatedAt: now,
+      opponent: LocalOpponentSchema.parse(opponent),
     }
     stored.value.games.push(game)
     return toLocalVersusSummary(game)
@@ -90,6 +94,7 @@ export function useLocalVersus() {
     input: string,
     {
       title = 'Imported game',
+      opponent = { type: 'human' },
     }: CreateLocalVersusFromTextOptions = {},
   ): CreateLocalVersusFromTextResult {
     const result = createVersusSourceFromText(input)
@@ -100,12 +105,13 @@ export function useLocalVersus() {
       }
     }
 
-    return createGameFromSource(result.source, title)
+    return createGameFromSource(result.source, title, opponent)
   }
 
   function createGameFromSource(
     source: VersusImportedSource | null,
     title = 'Imported game',
+    opponent: LocalOpponent = { type: 'human' },
   ): CreateLocalVersusFromTextResult {
     try {
       const now = Date.now()
@@ -116,6 +122,7 @@ export function useLocalVersus() {
         storageKey: `${LOCAL_VERSUS_GAME_STORAGE_PREFIX}${id}`,
         createdAt: now,
         updatedAt: now,
+        opponent: LocalOpponentSchema.parse(opponent),
       }
       const storage = getLocalStorage()
       if (! storage) throw new Error('Local storage is unavailable')
@@ -149,6 +156,14 @@ export function useLocalVersus() {
     return true
   }
 
+  function setOpponent(id: string, opponent: LocalOpponent): boolean {
+    const game = stored.value.games.find(item => item.id === id)
+    if (!game) return false
+    game.opponent = LocalOpponentSchema.parse(opponent)
+    game.updatedAt = Date.now()
+    return true
+  }
+
   function deleteGame(id: string): boolean {
     const index = stored.value.games.findIndex(item => item.id === id)
     if (index < 0) return false
@@ -171,6 +186,7 @@ export function useLocalVersus() {
     deleteGame,
     getGame,
     renameGame,
+    setOpponent,
     touchGame,
   }
 }
@@ -268,6 +284,7 @@ function migrateLegacyLocalGame(stored: Ref<StoredLocalVersus>) {
     storageKey: GAME_STORAGE_KEY,
     createdAt: now,
     updatedAt: now,
+    opponent: { type: 'human' },
   })
 }
 

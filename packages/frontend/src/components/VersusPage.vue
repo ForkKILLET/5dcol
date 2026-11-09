@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, toRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { GameState, Player } from '@5dcol/core'
+import { createEngineOpponent, type LocalOpponent } from '@/analysis/opponent'
+import { assertKairosPosition } from '@/analysis/kairos/search'
 import type { MatchGameState } from '@5dcol/shared/protocol'
 import { useMatch } from '@/composables/match'
 import { useLocalVersus, type LocalVersusSummary, type VersusImportedSource } from '@/composables/localVersus'
@@ -11,6 +14,7 @@ import GameTab from './GameTab.vue'
 import MatchPanel from './MatchPanel.vue'
 import OnlinePanelToolbar from './OnlinePanelToolbar.vue'
 import RoomManagePanel from './RoomManagePanel.vue'
+import LocalOpponentSettings from './LocalOpponentSettings.vue'
 import VersusCreatePanel from './VersusCreatePanel.vue'
 import type { VersusSourceKind } from './VersusSourcePicker.vue'
 
@@ -75,6 +79,11 @@ const localCreateSource = ref<VersusSourceKind>('empty')
 const localCreateImportText = ref('')
 const localCreateImportSource = ref<VersusImportedSource | null>(null)
 const localCreateImportError = ref('')
+const localOpponentType = ref<'human' | 'engine'>('human')
+const localHumanColor = ref<'white' | 'black' | 'random'>('white')
+const localEngineSkill = ref(4)
+const localEngineSeconds = ref(2)
+const localEngineError = ref('')
 const onlineCreateSource = ref<VersusSourceKind>('empty')
 const onlineCreateImportText = ref('')
 const onlineCreateImportSource = ref<VersusImportedSource | null>(null)
@@ -149,6 +158,7 @@ function openLocalCreatePanel(source: VersusSourceKind = 'empty') {
   localCreateImportText.value = ''
   localCreateImportSource.value = null
   localCreateImportError.value = ''
+  localEngineError.value = ''
 }
 
 function closeLocalCreatePanel({ sound = true }: { sound?: boolean } = {}) {
@@ -163,9 +173,23 @@ function closeLocalCreatePanel({ sound = true }: { sound?: boolean } = {}) {
 function createLocalGameFromPanel(source: VersusImportedSource | null) {
   emit('uiSound')
   const title = localCreateName.value.trim() || t('versus.untitled')
+  let opponent: LocalOpponent = { type: 'human' }
+  if (localOpponentType.value === 'engine') {
+    try {
+      const humanPlayer = localHumanColor.value === 'random'
+        ? (Math.random() < 0.5 ? Player.W : Player.B)
+        : localHumanColor.value === 'white' ? Player.W : Player.B
+      opponent = createEngineOpponent(humanPlayer === Player.W ? Player.B : Player.W, localEngineSkill.value, localEngineSeconds.value * 1_000)
+      assertKairosPosition(GameState.create(source?.actions ?? [], [], source?.initialMultiverse))
+    }
+    catch (error) {
+      localEngineError.value = `${t('engine.error.unsupported')} ${String(error).slice(0, 200)}`
+      return
+    }
+  }
   const result = source
-    ? createLocalGameFromSource(source, title)
-    : { game: createLocalGame(title), error: null }
+    ? createLocalGameFromSource(source, title, opponent)
+    : { game: createLocalGame(title, opponent), error: null }
   if (! result.game) {
     localCreateImportError.value = result.error ?? 'Failed to create game'
     return
@@ -334,6 +358,7 @@ function removeManagedLocalGame() {
                   date: new Date(localGame.updatedAt).toLocaleDateString(),
                 }) }}
               </span>
+              <span v-if="localGame.opponent.type === 'engine'">Kairos / {{ t('opponent.level', { level: localGame.opponent.skillLevel }) }}</span>
             </template>
             <template #actions>
               <GameButton
@@ -388,7 +413,15 @@ function removeManagedLocalGame() {
       :create-label="t('versus.create')"
       @back="closeLocalCreatePanel"
       @create="createLocalGameFromPanel"
-    />
+    >
+      <template #settings>
+        <LocalOpponentSettings
+          v-model:type="localOpponentType" v-model:color="localHumanColor"
+          v-model:skill-level="localEngineSkill" v-model:seconds="localEngineSeconds"
+          :error="localEngineError"
+        />
+      </template>
+    </VersusCreatePanel>
 
     <MatchPanel
       v-else
