@@ -3,12 +3,16 @@ import type { Action, GameState, Player } from '@5dcol/core'
 export interface EngineOptions {
   movetime: number
   multiPV: number
+  skillLevel?: number
 }
 
 export function normalizeEngineOptions(options: EngineOptions): EngineOptions {
   return {
     movetime: Math.min(10_000, Math.max(250, Number.isFinite(options.movetime) ? Math.round(options.movetime) : 2_000)),
     multiPV: Math.min(3, Math.max(1, Number.isFinite(options.multiPV) ? Math.round(options.multiPV) : 1)),
+    ...(options.skillLevel === undefined ? {} : {
+      skillLevel: Math.min(8, Math.max(1, Number.isFinite(options.skillLevel) ? Math.round(options.skillLevel) : 8)),
+    }),
   }
 }
 
@@ -58,7 +62,7 @@ export interface EngineProvider {
   dispose(): void
 }
 
-export type EngineErrorCode = 'asset' | 'invalidResult' | 'runtime' | 'timeout' | 'unsupported' | 'unavailable'
+export type EngineErrorCode = 'asset' | 'invalidResult' | 'runtime' | 'timeout' | 'unsupported' | 'unavailable' | 'version'
 
 export class EngineError extends Error {
   constructor(public readonly code: EngineErrorCode, message: string) {

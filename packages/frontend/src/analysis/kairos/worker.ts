@@ -21,7 +21,7 @@ self.onmessage = async ({ data }: MessageEvent<EngineRequest & { assetUrl: strin
     reply({ type: 'searching' })
     const result = engine.call({
       cmd: 'search', position: data.position.slice('position '.length),
-      movetime: data.options.movetime, multiPV: data.options.multiPV, skillLevel: 8, book: false,
+      movetime: data.options.movetime, multiPV: data.options.multiPV, skillLevel: data.options.skillLevel ?? 8, book: false,
     })
     reply({ type: 'complete', result: search.finish(result) })
   }
