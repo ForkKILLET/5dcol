@@ -130,7 +130,7 @@ const language = useStorageRef<Language>(LANGUAGE_STORAGE_KEY, getDefaultLanguag
   serialize: value => value,
 })
 const recordText = ref('')
-const recordActions = ref<GameRecordRow[]>([])
+const recordActions = shallowRef<GameRecordRow[]>([])
 const recordHasPendingMoves = ref(false)
 const recordCurrentActionIndex = ref(0)
 const recordCurrentCursor = ref({ recordLineId: 0, recordActionIndex: 0 })

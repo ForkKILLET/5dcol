@@ -3254,7 +3254,20 @@ export class Game extends Disposable(Empty) {
   }
 
   private getRecordRowsForDisplay(signature = this.getRecordRowsSignature()): GameRecordRow[] {
-    if (signature === this.recordRowsSignature) return this.recordRowsCache
+    if (signature === this.recordRowsSignature) {
+      // A cursor-only jump changes two flags, not the notation of every variation.
+      const cursor = this.getCurrentRecordCursorTarget()
+      let rows = this.recordRowsCache
+      for (const [index, row] of this.recordRowsCache.entries()) {
+        if (row.kind !== 'cursor') continue
+        const current = row.recordLineId === cursor.recordLineId && row.recordActionIndex === cursor.recordActionIndex
+        if (row.current === current) continue
+        if (rows === this.recordRowsCache) rows = rows.slice()
+        rows[index] = { ...row, current }
+      }
+      this.recordRowsCache = rows
+      return rows
+    }
 
     this.recordRowsCache = this.tryBuildRecordActionsForDisplay()
     this.recordRowsSignature = signature
@@ -3263,12 +3276,11 @@ export class Game extends Disposable(Empty) {
 
   private getRecordRowsSignature(): string {
     return JSON.stringify({
-      actionIndex: this.actionIndex,
+      pendingCursor: this.pendingMoves.length ? this.getCurrentRecordCursorTarget() : undefined,
       pendingMoves: this.getPendingMoves(),
       initialMultiverse: this.initialMultiverse,
       lines: this.recordDocument.serializeLines(),
       annotations: this.recordDocument.serializeAnnotations(),
-      activeRecordLineId: this.recordDocument.activeRecordLineId,
       nextRecordLineId: this.recordDocument.nextRecordLineId,
       options: this.fiveDPGNOptions,
       recoveryMode: this.recordRecoveryMode,
