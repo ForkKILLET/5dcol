@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { importGameState } from '../packages/core/src/fiveDPGN'
 import type { StudyRoomEvent } from '../packages/shared/src/protocol'
 import { test, expect } from './fixtures/backend'
-import { configureTimedAnalysis } from './fixtures/analysis'
+import { configureTimedAnalysis, exploreLine } from './fixtures/analysis'
 import { createRoom, cursor, openStudy, state } from './fixtures/study'
 
 test.setTimeout(90_000)
@@ -48,6 +48,7 @@ test('keeps draft completion private until the whole turn is submitted', async (
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(panel).toBeVisible()
   expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
+  await exploreLine(panel)
   await page.screenshot({ path: testInfo.outputPath('draft-mobile.png') })
   await panel.getByRole('button', { name: 'Add moves' }).first().click()
   const submit = page.getByRole('button', { name: 'Submit Moves', exact: true })
@@ -97,6 +98,7 @@ test('keeps analysis local and shares complete lines or single actions atomicall
     await candidate.getByRole('button', { name: 'Preview action', exact: true }).click()
     expect((await state(request, backendURL, created.room.id)).room.version).toBe(0)
     expect(observerDownloads).toBe(0)
+    await exploreLine(panel)
     await candidate.getByRole('button', { name: 'Save full line as a branch', exact: true }).click()
     await expect.poll(async () => (await state(request, backendURL, created.room.id)).room.version).toBe(1)
     const saved = (await state(request, backendURL, created.room.id)).room
@@ -113,6 +115,7 @@ test('keeps analysis local and shares complete lines or single actions atomicall
     await page.getByRole('button', { name: 'Flip view', exact: true }).click()
     await page.keyboard.press('BracketLeft')
     await expect(panel.getByRole('status')).toHaveText('Analysis complete')
+    await exploreLine(panel)
     await candidate.getByRole('button', { name: 'Save full line as a branch', exact: true }).click()
     await expect.poll(async () => (await cursor(page)).recordActionIndex).toBe(1)
     const reused = (await state(request, backendURL, created.room.id)).room
@@ -123,9 +126,11 @@ test('keeps analysis local and shares complete lines or single actions atomicall
     await page.keyboard.press('BracketLeft')
     await expect(panel.getByRole('status')).toHaveText('Analysis complete')
     holdAck = true
+    await exploreLine(panel)
     await candidate.getByRole('button', { name: 'Save full line as a branch', exact: true }).click()
     await expect.poll(() => releaseAck !== null).toBe(true)
     await expect(page.locator('.online-status')).toContainText('Saving')
+    await panel.getByRole('button', { name: 'Exit candidate preview' }).click()
     await page.getByRole('button', { name: 'Flip view', exact: true }).click()
     await page.keyboard.press('BracketRight')
     await page.keyboard.press('BracketRight')
@@ -140,6 +145,7 @@ test('keeps analysis local and shares complete lines or single actions atomicall
     await observerPanel.getByRole('button', { name: 'Start analysis', exact: true }).click()
     await expect(observerPanel.getByRole('status')).toHaveText('Analysis complete', { timeout: 30_000 })
     await observerPanel.getByRole('button', { name: 'Stop analysis', exact: true }).click()
+    await exploreLine(observerPanel)
     await observerPanel.locator('.engine-candidate').first().getByRole('button', { name: 'Insert next action only', exact: true }).click()
     await expect.poll(async () => (await state(request, backendURL, created.room.id)).room.version).toBe(2)
     const inserted = (await state(request, backendURL, created.room.id)).room
@@ -172,6 +178,7 @@ test('allows personal analysis on an older server while disabling unsupported sh
   await panel.getByRole('button', { name: 'Start analysis', exact: true }).click()
   await expect(panel.getByRole('status')).toHaveText('Analysis complete', { timeout: 30_000 })
   const candidate = panel.locator('.engine-candidate').first()
+  await exploreLine(panel)
   await expect(candidate.getByRole('button', { name: 'Save full line as a branch', exact: true })).toBeDisabled()
   await expect(candidate.getByRole('button', { name: 'Insert next action only', exact: true })).toBeDisabled()
   await candidate.getByRole('button', { name: 'Preview action', exact: true }).click()
@@ -231,12 +238,14 @@ test('cancels a disconnected save and permits a new save after reconnecting', as
   await expect(panel.getByRole('status')).toHaveText('Analysis complete', { timeout: 30_000 })
   await panel.getByRole('button', { name: 'Stop analysis', exact: true }).click()
   remoteFile = (await panel.locator('.engine-moves').first().innerText()).includes('e4') ? 3 : 4
+  await exploreLine(panel)
   const save = panel.locator('.engine-candidate').first().getByRole('button', { name: 'Insert next action only', exact: true })
   await save.click()
   await expect.poll(() => interrupted).toBe(true)
   await expect.poll(() => connections).toBeGreaterThan(1)
   await expect(page.locator('.online-status')).toHaveText('Online study - Saved')
   await expect(panel.getByRole('status')).toHaveText('Analysis complete')
+  await exploreLine(panel)
   await expect(save).toBeEnabled()
   expect(filledReconnectGap).toBe(true)
   expect((await state(request, backendURL, created.room.id)).room.version).toBe(1)
@@ -266,9 +275,11 @@ test('preserves moves made while awaiting a saved branch and does not steal the 
   await panel.getByRole('button', { name: 'Start analysis', exact: true }).click()
   await expect(panel.getByRole('status')).toHaveText('Analysis complete', { timeout: 30_000 })
   await panel.getByRole('button', { name: 'Stop analysis', exact: true }).click()
+  await exploreLine(panel)
   const save = panel.locator('.engine-candidate').first().getByRole('button', { name: 'Save full line as a branch', exact: true })
   await save.click()
   await expect.poll(() => frames.length).toBe(2)
+  await panel.getByRole('button', { name: 'Exit candidate preview' }).click()
   const center = await page.evaluate(() => ({
     x: (document.querySelector('.engine-panel')!.getBoundingClientRect().right + document.querySelector('.record-panel')!.getBoundingClientRect().left) / 2,
     y: innerHeight / 2,
@@ -285,6 +296,7 @@ test('preserves moves made while awaiting a saved branch and does not steal the 
   await expect(page.getByRole('button', { name: 'Undo Move', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: 'Undo Move', exact: true }).click()
   await expect(panel.getByRole('status')).toHaveText('Analysis complete')
+  await exploreLine(panel)
   await save.click()
   await expect.poll(async () => (await cursor(page)).recordActionIndex).toBe(1)
   expect((await state(request, backendURL, created.room.id)).room.version).toBe(1)

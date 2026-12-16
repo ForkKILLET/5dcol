@@ -33,7 +33,6 @@ engine.position: "Position {index}"
 engine.analyseBranch: "Analyse this branch"
 engine.previewLine: "Candidate preview"
 engine.allArrows: "Preview all suggestions"
-engine.expandDefault: "Expand candidates by default"
 engine.retained: "Outside current suggestions"
 engine.refresh: "New line available. Refresh preview"
 settings.keybinding.enginePrevious: "Engine: previous action"
@@ -45,7 +44,7 @@ engine.previousPreview: "Previous preview action"
 engine.nextPreview: "Next preview action"
 engine.exitPreview: "Exit candidate preview"
 engine.previewAt: "Preview through action {index}"
-engine.expandLine: "Expand or collapse candidate line"
+engine.exploreLine: "Explore line"
 engine.depth: "Depth"
 engine.nodes: "nodes"
 engine.preview: "Preview action"
@@ -282,7 +281,7 @@ dialog.helpText: |
 
   Study analysis
 
-  Add the Engine panel and start analysis. Click a candidate action to preview it without moving the cursor. Save the full line or insert just the next action. During an unfinished turn, Find remaining moves suggests a completion. Add moves lets you review or undo it before submitting.
+  Add the Engine panel and start analysis. Use Explore line to start at the first action, or click an action to jump to it without moving the record cursor. Save the full line or insert just the next action. During an unfinished turn, Find remaining moves suggests a completion. Add moves lets you review or undo it before submitting.
 
   Branch analysis evaluates a range of positions. Analysis runs on your device. In online studies, previews are private; saving, inserting or submitting changes the shared record.
 

@@ -68,7 +68,6 @@ const optionsSchema = z.object({
   mode: z.enum(['depth', 'time']).catch('depth'),
   depth: z.number().int().min(1).max(64).catch(10),
   multiPV: z.number().int().min(1).max(3).catch(1),
-  expand: z.boolean().catch(false),
   arrows: z.array(z.number().int().min(1).max(3)).catch([1, 2, 3]),
 })
 const options = useStorageRef('5dcol.engineAnalysisOptions', optionsSchema.parse({}), {
@@ -112,15 +111,11 @@ const progressText = computed(() => {
   ].filter(Boolean).join(' · ')
 })
 const rows = shallowRef<CandidateRow[]>([])
-const expanded = ref(new Set<string>())
-const collapsed = ref(new Set<string>())
-const retainedArrows = ref(new Set<string>())
 const hovered = ref('')
 const results = ref<HTMLElement>()
 const viewedId = computed(() => viewedLine.value ? candidateId(viewedLine.value) : '')
-const pinned = computed(() => new Set([...expanded.value, viewedId.value]))
-watch([() => snapshot.value.candidates, pinned], ([incoming, keep]) => {
-  rows.value = reconcileCandidates(rows.value, incoming, keep)
+watch([() => snapshot.value.candidates, viewedId], ([incoming, activeId]) => {
+  rows.value = reconcileCandidates(rows.value, incoming, activeId)
   if (!rows.value.some(row => row.id === hovered.value)) hovered.value = ''
 }, { immediate: true })
 const displayedRows = computed(() => rows.value.map(row => {
@@ -129,27 +124,21 @@ const displayedRows = computed(() => rows.value.map(row => {
     ...row,
     candidate: frozen ?? row.candidate,
     update: frozen && changedLine(frozen, row.candidate) ? row.candidate : null,
-    open: expanded.value.has(row.id) || (options.value.expand && !collapsed.value.has(row.id)),
+    open: Boolean(frozen),
   }
 }))
 const previewRanks = computed(() => Array.from({ length: options.value.multiPV }, (_, i) => i + 1))
 const allEnabled = computed(() => previewRanks.value.every(rank => options.value.arrows.includes(rank)))
 const anyEnabled = computed(() => previewRanks.value.some(rank => options.value.arrows.includes(rank)))
 function arrowEnabled(row: CandidateRow) {
-  return row.retained ? retainedArrows.value.has(row.id) : options.value.arrows.includes(row.candidate.rank)
+  return !row.retained && options.value.arrows.includes(row.candidate.rank)
 }
 function toggleAll() {
   options.value.arrows = allEnabled.value ? [] : previewRanks.value
-  retainedArrows.value.clear()
 }
 function toggleArrow(row: CandidateRow) {
-  if (row.retained) {
-    if (arrowEnabled(row)) retainedArrows.value.delete(row.id)
-    else retainedArrows.value.add(row.id)
-  } else {
-    const rank = row.candidate.rank
-    options.value.arrows = arrowEnabled(row) ? options.value.arrows.filter(r => r !== rank) : [...options.value.arrows, rank]
-  }
+  const rank = row.candidate.rank
+  options.value.arrows = arrowEnabled(row) ? options.value.arrows.filter(r => r !== rank) : [...options.value.arrows, rank]
 }
 // Live depth/score updates must not reapply the frozen line or reset its camera.
 const previewPosition = computed(() => snapshot.value.positionKey)
@@ -173,15 +162,11 @@ watch(previewRequest, value => emit('preview', value), { immediate: true })
 watch(settingsOpen, async open => {
   if (open) { await nextTick(); results.value?.scrollTo({ top: 0 }) }
 })
-watch(() => options.value.expand, () => { expanded.value.clear(); collapsed.value.clear() })
 
 watch(() => [props.position, props.studyId] as const, ([state, id]) => {
   if (session.setPosition(state, id, !props.following)) {
     browsing.value = null
     rows.value = []
-    expanded.value.clear()
-    collapsed.value.clear()
-    retainedArrows.value.clear()
     hovered.value = ''
     if (props.following) running.value = false
   }
@@ -264,8 +249,6 @@ function browse(candidate: EngineCandidate, offset: number, focus?: AnalysisPrev
   browsing.value = { candidate, offset, color, focus }
 }
 function focusMove(candidate: EngineCandidate, index: number, moveIndex: number, source: boolean) {
-  const id = candidateId(candidate)
-  if (!options.value.expand || collapsed.value.has(id)) expanded.value.add(id)
   const skip = index === 0 ? draft.value?.length ?? 0 : 0
   browse(candidate, source ? index : index + 1, { source, moveIndex: moveIndex + skip })
 }
@@ -295,24 +278,13 @@ function scrollCompactMoves(event: WheelEvent) {
   strip.scrollLeft += event.deltaY * unit
 }
 
-function toggleExpanded(row: CandidateRow & { open: boolean }) {
-  if (row.open) {
-    expanded.value.delete(row.id)
-    collapsed.value.add(row.id)
-  } else {
-    expanded.value.add(row.id)
-    collapsed.value.delete(row.id)
-  }
-}
 watch(() => props.navigation, command => {
   if (command?.candidate) switchCandidate(command.direction)
   else if (command) stepPreview(command.direction)
 })
-watch([browsing, () => expanded.value.has(viewedId.value), () => collapsed.value.has(viewedId.value)], async () => {
-  await nextTick()
-  const target = results.value?.querySelector<HTMLElement>('.engine-cursor--current, .engine-compact .engine-pv-action--current')
-  target?.scrollIntoView({ block: 'nearest', inline: 'center' })
-})
+watch(browsing, () => {
+  results.value?.querySelector<HTMLElement>('.engine-cursor--current')?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
 
 async function save(candidate: EngineCandidate, mode: 'line' | 'next') {
   if (saving.value || props.saveDisabledReason) return
@@ -394,7 +366,6 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
             </GameToggle>
           </div>
         </div>
-        <GameToggle v-model="options.expand" size="small">{{ t('engine.expandDefault') }}</GameToggle>
       </div>
       <div class="engine-context">
         <button type="button" class="engine-position" :disabled="!position" :title="t('engine.locate')" @click="emit('locateRecord')">
@@ -413,7 +384,7 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
         :style="{ '--pv-color': 'rgb(' + previewColors[row.color].join(',') + ')' }"
         @pointerenter="hovered = row.id" @pointerleave="hovered = ''" @pointercancel="hovered = ''">
         <div class="engine-line">
-          <button type="button" class="engine-arrow" :aria-pressed="arrowEnabled(row)"
+          <button type="button" class="engine-arrow" :disabled="row.retained" :aria-pressed="arrowEnabled(row)"
             :title="t('engine.preview')" :aria-label="t('engine.preview')" @click="toggleArrow(row)" />
           <strong class="engine-score" :title="scoreText(row.candidate.score)">{{ scoreText(row.candidate.score) }}</strong>
           <template v-if="row.open">
@@ -433,25 +404,25 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
             :title="t('engine.refresh')" :aria-label="t('engine.refresh')"
             @click="browse(row.update, Math.min(browsing?.offset ?? 0, row.update.actions.length))"
           ><GameIcon name="reset" /></GameButton>
-          <GameButton type="button" shape="circle" size="tiny" class="engine-pv" :aria-expanded="row.open"
-            :title="t(row.candidate.truncated ? 'engine.continuationLimited' : 'engine.continuation', { count: row.candidate.notation.length })"
-            :aria-label="t('engine.expandLine')" @click="toggleExpanded(row)"
-          ><GameIcon :name="row.open ? 'chevron-up' : 'chevron-down'" /></GameButton>
+          <GameButton v-if="!row.open" shape="circle" size="tiny" class="engine-explore"
+            :title="t('engine.exploreLine') + ' · ' + t(row.candidate.truncated ? 'engine.continuationLimited' : 'engine.continuation', { count: row.candidate.notation.length })"
+            :aria-label="t('engine.exploreLine')" @click="browse(row.candidate, 1)"
+          ><GameIcon name="chevron-right" /></GameButton>
         </div>
         <span v-if="row.retained" class="engine-retained-label">{{ t('engine.retained') }}</span>
         <div class="engine-moves" @wheel="!row.open && scrollCompactMoves($event)"
           @keydown.left.prevent="stepPreview(-1)" @keydown.right.prevent="stepPreview(1)">
           <template v-for="(_, index) in row.candidate.notation.length + 1" :key="index">
             <button v-if="row.open" type="button" class="engine-cursor"
-              :class="{ 'engine-cursor--current': viewedId === row.id && browsing?.offset === index }"
-              :aria-current="viewedId === row.id && browsing?.offset === index ? 'step' : undefined"
+              :class="{ 'engine-cursor--current': browsing?.offset === index }"
+              :aria-current="browsing?.offset === index ? 'step' : undefined"
               :aria-label="t('engine.previewAt', { index })"
-              @click="viewedId !== row.id || browsing?.offset !== index ? browse(row.candidate, index) : undefined">
-              <span><GameIcon :name="viewedId === row.id && browsing?.offset === index ? 'current' : 'jump'" /></span>
+              @click="browsing?.offset !== index && browse(row.candidate, index)">
+              <span><GameIcon :name="browsing?.offset === index ? 'current' : 'jump'" /></span>
             </button>
             <div v-if="index < row.candidate.notation.length" class="engine-pv-action" :class="[
               ((position?.player ?? Player.W) + index) % 2 === Player.W ? 'engine-pv-action--white' : 'engine-pv-action--black',
-              { 'engine-pv-action--current': viewedId === row.id && browsing?.offset === index + 1 },
+              { 'engine-pv-action--current': row.open && browsing?.offset === index + 1 },
             ]" @click="focusMove(row.candidate, index, 0, false)">
               <template v-if="row.candidate.segments?.[index]">
                 <span class="engine-serial">{{ row.candidate.segments[index].serial }}</span>
@@ -525,7 +496,6 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
 .engine-position:hover { background: var(--button-border-color); }
 .engine-all[aria-pressed=false] { opacity: 0.55; }
 .engine-all[aria-pressed=mixed] { box-shadow: inset 0 -4px var(--button-border-color); }
-.engine-settings > .game-toggle { flex-direction: row-reverse; justify-content: space-between; }
 .engine-results { flex: 1 1 auto; min-height: 0; overflow: hidden auto; padding-right: var(--scrollbar-content-gap); padding-bottom: var(--scrollbar-content-bottom-gap); }
 .engine-settings { display: grid; gap: 12px; padding: 12px 0 16px; border-top: 1px solid var(--button-border-color); font-size: 14px; }
 .engine-setting, .engine-options, .engine-seconds { display: flex; align-items: center; gap: var(--button-content-gap); }
@@ -541,6 +511,7 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
 .engine-retained-label { font-size: 13px; grid-column: 1 / -1; }
 .engine-refresh { color: var(--pv-color); }
 .engine-arrow { display: grid; place-items: center; padding: 0; border: none; width: 18px; flex: none; height: 22px; background: none; cursor: pointer; }
+.engine-arrow:disabled { cursor: default; }
 .engine-arrow::before { content: ''; width: 9px; height: 9px; border: 2px solid var(--pv-color); border-radius: 50%; }
 .engine-arrow[aria-pressed=true]::before { background: var(--pv-color); }
 .engine-hover .engine-arrow[aria-pressed=false]::before { background: color-mix(in srgb, var(--pv-color) 35%, transparent); }
@@ -552,13 +523,11 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
 .engine-pv-action button:hover, .engine-pv-action button:focus-visible { text-decoration: underline; }
 .engine-serial { opacity: 0.75; margin-right: 0.35em; }
 .engine-move + .engine-move { margin-left: 0.35em; }
-.engine-compact { display: grid; grid-template-columns: 18px 58px minmax(0, 1fr) auto auto; align-items: center; column-gap: 5px; }
+.engine-compact { display: grid; grid-template-columns: 18px 58px minmax(0, 1fr) auto; align-items: center; column-gap: 5px; }
 .engine-compact .engine-line { display: contents; }
-.engine-compact .engine-pv { grid-column: 5; grid-row: 1; }
-.engine-compact .engine-refresh { grid-column: 4; grid-row: 1; }
+.engine-compact .engine-explore { grid-column: 4; grid-row: 1; }
 .engine-compact .engine-moves { grid-column: 3; grid-row: 1; flex-direction: row; gap: 4px; margin: 0; white-space: nowrap; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to left, transparent, black 14px); padding-right: 14px; }
 .engine-compact .engine-pv-action { flex: none; max-width: none; padding: 1px 5px; font-size: 15px; border-radius: 5px; }
-.engine-compact .engine-pv-action--current { box-shadow: inset 0 -2px var(--pv-color); }
 .engine-preview-bar { flex: none; font-size: 13px; justify-content: center; padding-bottom: 3px; }
 .engine-preview-bar span { min-width: 110px; text-align: center; font-variant-numeric: tabular-nums; }
 .engine-cursor { --cursor-color: var(--record-participant-color, #766ade); display: flex; align-items: center; height: 10px; width: calc(100% + 22px); border: 0; background: none; padding: 0; cursor: pointer; opacity: 0; transition: opacity 180ms; color: white; }

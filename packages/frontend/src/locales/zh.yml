@@ -19,21 +19,20 @@ engine.deeper: "继续加深"
 engine.locate: "在棋谱中定位"
 engine.position: "局面 {index}"
 engine.analyseBranch: "分析此分支"
-engine.previewLine: "候选线路预览"
+engine.previewLine: "候选线路推演"
 engine.allArrows: "预览全部候选"
-engine.expandDefault: "默认展开候选"
 engine.retained: "已移出候选"
 engine.refresh: "有新变化，刷新推演"
 settings.keybinding.enginePrevious: "引擎推演上一步"
 settings.keybinding.engineNext: "引擎推演下一步"
 settings.keybinding.candidatePrevious: "上一条候选"
 settings.keybinding.candidateNext: "下一条候选"
-engine.previewStep: "预览 {index}/{total}"
-engine.previousPreview: "预览上一步"
-engine.nextPreview: "预览下一步"
-engine.exitPreview: "退出候选预览"
-engine.previewAt: "预览至第 {index} 步"
-engine.expandLine: "展开或折叠候选线路"
+engine.previewStep: "推演 {index}/{total}"
+engine.previousPreview: "推演上一步"
+engine.nextPreview: "推演下一步"
+engine.exitPreview: "退出候选推演"
+engine.previewAt: "推演至第 {index} 步"
+engine.exploreLine: "推演"
 engine.depth: "深度"
 engine.nodes: "节点"
 engine.preview: "预览行动"
@@ -282,9 +281,9 @@ dialog.helpText: |
 
   研讨分析
 
-  添加“引擎”面板，点击“开始分析”。点击候选着法可预览变化，棋谱游标保持原位。可以保存完整分支，或仅插入下一步。回合尚未走完时，可选择“分析剩余走法”，再点击“补入走法”，确认后自行提交。补入的小步可以逐步撤销。
+  添加“引擎”面板，点击“开始分析”。点击“推演”从第一步开始，或点击候选着法直接跳到相应位置，棋谱游标保持原位。可以保存完整分支，或仅插入下一步。回合尚未走完时，可选择“分析剩余走法”，再点击“补入走法”，确认后自行提交。补入的小步可以逐步撤销。
 
-  分支分析可以评估指定区间。分析在本机运行。在在线研讨室中，预览仅自己可见，保存分支、插入大步或提交回合会修改共享棋谱。
+  分支分析可以评估指定区间。分析在本机运行。在线研讨时，推演仅自己可见，保存分支、插入大步或提交回合会修改共享棋谱。
 
   面板与设置
 

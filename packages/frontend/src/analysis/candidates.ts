@@ -32,14 +32,14 @@ export function changedLine(snapshot: EngineCandidate, latest: EngineCandidate) 
 }
 
 // MultiPV is streamed one rank at a time. A move can briefly occupy two ranks.
-export function reconcileCandidates(previous: CandidateRow[], incoming: EngineCandidate[], pinned: Set<string>) {
+export function reconcileCandidates(previous: CandidateRow[], incoming: EngineCandidate[], activeId = '') {
   const live = new Map<string, EngineCandidate>()
   for (const candidate of incoming) {
     const id = candidateId(candidate)
     const other = live.get(id)
     if (!other || candidate.depth > other.depth) live.set(id, candidate)
   }
-  const kept = previous.filter(row => pinned.has(row.id) && !live.has(row.id))
+  const kept = previous.filter(row => row.id === activeId && !live.has(row.id))
   const colors = new Map(previous.filter(row => live.has(row.id)).map(row => [row.id, row.color]))
   const rows = Array.from(live, ([id, candidate]) => {
     let color = colors.get(id)

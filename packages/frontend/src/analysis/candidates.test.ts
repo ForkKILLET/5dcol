@@ -18,9 +18,9 @@ describe('analysis candidate identity', () => {
     expect(candidateId(a)).not.toBe(candidateId(b))
   })
 
-  it('preserves colors through streamed rank changes, retains only pinned lines and merges returning moves', () => {
+  it('preserves colors through streamed rank changes, retains only the active line and merges returning moves', () => {
     const first = line(1, 1)
-    const keep = new Set([candidateId(first)])
+    const keep = candidateId(first)
     const start = reconcileCandidates([], [first, line(2, 2)], keep)
     const duplicate = reconcileCandidates(start, [line(1, 2, 2), line(2, 2)], keep)
     expect(duplicate).toHaveLength(2)
@@ -29,7 +29,7 @@ describe('analysis candidate identity', () => {
     const back = reconcileCandidates(duplicate, [line(1, 2, 3), line(2, 1, 3)], keep)
     expect(back).toHaveLength(2)
     expect(back[1]).toMatchObject({ retained: false, color: start[0].color, candidate: { depth: 3 } })
-    expect(reconcileCandidates(duplicate, [line(1, 2)], new Set())).toHaveLength(1)
+    expect(reconcileCandidates(duplicate, [line(1, 2)])).toHaveLength(1)
   })
 
   it('only shares bindings between disjoint navigation scopes', () => {
