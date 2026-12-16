@@ -6,6 +6,7 @@ import GameToggle from './GameToggle.vue'
 export type SourcePickerKind = 'empty' | 'import'
 
 const props = defineProps<{
+  importOnly?: boolean
   emptyLabel: string
   error: string
   fenPlaceholder: string
@@ -29,7 +30,7 @@ const importPlaceholder = computed(() => (
 
 <template>
   <section class="game-source-picker">
-    <div class="game-source-picker__header">
+    <div v-if="!importOnly" class="game-source-picker__header">
       <span>{{ sourceLabel }}</span>
       <div class="game-source-picker__source-options">
         <GameToggle

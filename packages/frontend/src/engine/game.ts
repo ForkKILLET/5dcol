@@ -1032,7 +1032,7 @@ export class Game extends Disposable(Empty) {
       + target.recordActionIndex
     this.recordDocument.setActiveLine(target.recordLineId)
     // Appending or branching cannot change the existing prefix at this cursor.
-    if (!followTarget && currentTarget && (patch.type === 'append-action' || patch.type === 'create-branch')) {
+    if (!followTarget && currentTarget && (patch.type === 'append-action' || patch.type === 'create-branch' || patch.type === 'merge-record')) {
       this.actions = actions
       this.persistGameState()
       this.syncToolbarButtons()
@@ -1044,6 +1044,8 @@ export class Game extends Disposable(Empty) {
 
   private getStudyPatchCursorTarget(patch: StudyPatch): RecordCursorTarget | null {
     switch (patch.type) {
+      case 'merge-record':
+        return patch.position ? this.recordDocument.fromStudyPosition(patch.position) : null
       case 'append-action':
         return this.recordDocument.fromStudyPosition({
           type: 'after',
@@ -2421,7 +2423,15 @@ export class Game extends Disposable(Empty) {
           this.submitMoves()
         },
       },
-      ...(studyToolbar ? [] : [{
+      ...(studyToolbar ? [{
+        id: 'import-5dpgn',
+        disabled: false,
+        colorPreset: getPlayerButtonColor(this.player),
+        turnPlayer: this.player,
+        labelKey: 'button.import',
+        piece: null,
+        onClick: () => this.ctx.onImportRequest?.(),
+      } satisfies ButtonConfig] : [{
         id: 'forfeit-game',
         disabled: this.ctx.canForfeitGame?.() === false,
         colorPreset: ButtonColors.Red,
@@ -3194,7 +3204,7 @@ export class Game extends Disposable(Empty) {
     const options: FiveDPGN.ExportOptions = {
       ...this.getFiveDPGNExportOptions(),
       initialMultiverse: this.initialMultiverse,
-      studyAnnotations: this.recordDocument.serializeFiveDPGNAnnotations(),
+      studyAnnotations: this.recordDocument.serializeFiveDPGNAnnotations(mode !== 'tree'),
     }
     const text = this.getFiveDPGNExportText(mode, format, options)
     const actions = this.getRecordRowsForDisplay()

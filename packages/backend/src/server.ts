@@ -116,6 +116,7 @@ interface RoomSubscriber {
 }
 
 interface StudySubscriber {
+  mergeRecord: boolean
   userId: string
   socket: WebSocketLike
 }
@@ -280,7 +281,7 @@ export function createBackendServer(options: BackendServerOptions) {
       },
     )
 
-    routeApp.get<{ Params: { id: string }, Querystring: { userId?: string, nickname?: string } }>(
+    routeApp.get<{ Params: { id: string }, Querystring: { userId?: string, nickname?: string, mergeRecord?: string } }>(
       '/studies/:id/events',
       { websocket: true },
       (socket, request) => {
@@ -295,6 +296,7 @@ export function createBackendServer(options: BackendServerOptions) {
         saveAll()
         broadcastStudyState(studySubscribers, studyPresence, chatMessages, room)
         subscribeStudyRoomState({
+          mergeRecord: request.query.mergeRecord === '1',
           socket,
           studySubscribers,
           studyPresence,
@@ -1092,6 +1094,7 @@ function parseRoomClientEvent(data: unknown): MatchRoomClientEvent | null {
 }
 
 function subscribeStudyRoomState({
+  mergeRecord,
   socket,
   studySubscribers,
   studyPresence,
@@ -1100,6 +1103,7 @@ function subscribeStudyRoomState({
   user,
   saveAll,
 }: {
+  mergeRecord: boolean
   socket: WebSocketLike
   studySubscribers: Map<string, Set<StudySubscriber>>
   studyPresence: Map<string, Map<string, StudyPresence>>
@@ -1109,6 +1113,7 @@ function subscribeStudyRoomState({
   saveAll: () => void
 }) {
   const subscriber: StudySubscriber = {
+    mergeRecord,
     userId: user.id,
     socket,
   }
@@ -1165,12 +1170,12 @@ function handleStudyClientEvent({
 
   switch (event.type) {
     case 'command': {
-      const requestId = event.command.type === 'save-analysis' ? event.command.requestId : undefined
+      const requestId = 'requestId' in event.command ? event.command.requestId : undefined
       if (requiresExistingStudyEditPermission(event.command) && ! canEditStudyRoom(room, user.id)) {
         sendStudyCommandRejected(socket, 'permission-denied', room, requestId)
         return
       }
-      if (event.baseVersion > room.version) {
+      if (event.baseVersion > room.version || (event.command.type === 'merge-record' && event.baseVersion !== room.version)) {
         sendStudyCommandRejected(socket, 'conflict', room, requestId)
         return
       }
@@ -1193,11 +1198,13 @@ function handleStudyClientEvent({
       applyStudyPatchToStudyRoom(room, patch)
       const memberChanged = isStudyDocumentPatch(patch) && ensureStudyEditorMember(room, user)
       saveAll()
-      broadcastStudyEvent(studySubscribers, room.id, {
-        type: 'study-patch',
-        version: room.version,
-        patch,
-      })
+      const update = { type: 'study-patch', version: room.version, patch } satisfies StudyRoomEvent
+      for (const subscriber of studySubscribers.get(room.id) ?? []) {
+        if (patch.type === 'merge-record' && !subscriber.mergeRecord) {
+          sendStudyState(subscriber.socket, studyPresence, chatMessages, room)
+        }
+        else subscriber.socket.send(JSON.stringify(update))
+      }
       if (requestId && (patch.type === 'append-action' || patch.type === 'create-branch')) {
         socket.send(JSON.stringify({
           type: 'analysis-saved', requestId, version: room.version,
@@ -1363,7 +1370,7 @@ function sendStudyState(
 ) {
   const event: StudyRoomEvent = {
     type: 'study-state',
-    capabilities: { analysisSave: true },
+    capabilities: { analysisSave: true, mergeRecord: true },
     room,
     presence: getStudyPresenceList(studyPresence, room.id),
     chat: getStudyChatMessages(chatMessages, room.id),

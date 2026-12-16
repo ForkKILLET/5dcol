@@ -266,6 +266,8 @@ dialog.helpText: |
 
   In Study, actions can have comments, moves can have glyphs, and boards can have square or arrow markers. In online studies, comments, markers, cursors, and member status use participant colors. The Members and Chat panels are used for member presence, following, and conversation.
 
+  Use Import in the Record panel to merge a record with the same starting position or create a new local study. Merging keeps existing lines and adds only new actions and selected annotations. In online studies, anyone in the room can merge, and everyone sees the additions.
+
   Playing against Kairos
 
   Create a local Versus game and choose Engine as your opponent. Choose your color and skill level. Advanced settings let you change time management and the opening book.
@@ -278,8 +280,26 @@ dialog.helpText: |
 
   Panels and settings
 
-  Record, Minimap, Axis view, Chat, Members, Clock, and other tools can be shown as panels and arranged in the custom layout. Import and Export live in the relevant create/export flows. 5DPGN options, appearance, game behavior, study display, and keyboard bindings can be adjusted in Settings.
+  Record, Minimap, Axis view, Chat, Members, Clock, and other tools can be shown as panels and arranged in the custom layout. Export is available in the Record panel. 5DPGN options, appearance, game behavior, study display, and keyboard bindings can be adjusted in Settings.
 dialog.importTitle: "Import"
+import.current: "Current study"
+import.local: "New local study"
+import.markers: "Markers"
+import.skipped: "Skipped markers with unknown branches: {count}."
+import.merge: "Merge"
+import.shared: "Merge into shared study"
+import.summary: "Actions: {reused} existing, {added} new"
+import.branches: "+1 branch | +{count} branches"
+import.duplicate: "Nothing new to merge."
+import.different: "The initial positions differ. You can still create a new local study."
+import.large: "The record is too large to merge. Try importing a shorter line."
+import.invalid: "This record contains an invalid or incomplete turn."
+import.failed: "Merge not confirmed. Check the preview before retrying."
+import.saving: "Saving…"
+import.changed: "The study changed. Review the updated preview before merging."
+import.review: "Review changes"
+import.serverVersion: "This server does not support merging records."
+import.pending: "Submit or undo pending moves before merging."
 dialog.exportTitle: "Export"
 dialog.shareRoomTitle: "Share room"
 dialog.sharedRoomTitle: "Shared room"

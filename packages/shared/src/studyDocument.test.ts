@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { Action } from '@5dcol/core'
+import { importGameState } from '@5dcol/core/fiveDPGN'
 import type { StudyDocument, StudyRoom } from './protocol'
 import {
   applyStudyPatchToStudyRoom,
   createStudyPatchFromCommand,
+  getStudyMergeSource,
   isStudyDocumentPatch,
   requiresExistingStudyEditPermission,
   resolveStudyPosition,
@@ -77,6 +79,51 @@ function createRoom(): StudyRoom {
     updatedAt: 1,
   }
 }
+
+describe('merging a shared record', () => {
+  function setup() {
+    const room = createRoom()
+    const { initialMultiverse, actions } = importGameState('1w. e4 1b. e5 2w. Nf3 *')
+    room.document.initialMultiverse = initialMultiverse
+    room.document.actions[0].action = actions[0]
+    const source = getStudyMergeSource(room.document)
+    for (const [index, move] of actions.slice(1).entries()) {
+      const id = String(index)
+      source.actions.push({ ...source.actions[0], id, action: move })
+      source.branches[0].actionIds.push(id)
+    }
+    const command = { type: 'merge-record' as const, requestId: 'merge', source }
+    return { room, command }
+  }
+
+  it('allows ordinary participants and commits a whole continuation in one version', () => {
+    const { room, command } = setup()
+    expect(requiresExistingStudyEditPermission(command)).toBe(false)
+    const result = createStudyPatchFromCommand(room, 'guest', command)
+    if (!('patch' in result)) throw Error('missing patch')
+    expect(room.document.actions).toHaveLength(1)
+    applyStudyPatchToStudyRoom(room, result.patch)
+    expect(room.version).toBe(1)
+    expect(room.document.actions.map(node => node.authorId)).toEqual(['owner', 'guest', 'guest'])
+    expect(room.document.annotations).toHaveLength(1)
+    expect(room.document.branches[0].actionIds).toEqual(room.document.actions.map(node => node.id))
+    expect(createStudyPatchFromCommand(room, 'other', command)).toEqual({ reason: 'conflict' })
+  })
+
+  it.each(['position', 'last action', 'branch cycle', 'orphan annotation'])('rejects invalid %s without changes', kind => {
+    const { room, command } = setup()
+    const original = structuredClone(room)
+    const { source } = command
+    if (kind === 'position') source.fen = 'different'
+    if (kind === 'last action') source.actions[2].action.moves[0].to.x = 50
+    if (kind === 'branch cycle') source.branches.push({
+      id: 'cycle', parent: { type: 'head', branchId: 'cycle' }, actionIds: [], createdAt: 0,
+    })
+    if (kind === 'orphan annotation') source.annotations[0].target = { type: 'action', actionId: 'missing', position: 'after' }
+    expect(createStudyPatchFromCommand(room, 'guest', command)).toEqual({ reason: 'unsupported' })
+    expect(room).toEqual(original)
+  })
+})
 
 describe('study document patches', () => {
   it('creates append-action patches at the end of a branch', () => {

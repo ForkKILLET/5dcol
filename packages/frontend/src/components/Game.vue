@@ -18,6 +18,8 @@ import {
   type StudyDocument,
   type StudyFollowMode,
   type StudyMember,
+  type StudyMergePatch,
+  type StudyMergeSource,
   type StudyPatch,
   type StudyPresence,
   type StudyPosition,
@@ -103,6 +105,7 @@ import RecoveryDialog from './RecoveryDialog.vue'
 import RoomManagePanel from './RoomManagePanel.vue'
 import SettingsDialog from './SettingsDialog.vue'
 import StudyPage from './StudyPage.vue'
+import StudyImportDialog from './StudyImportDialog.vue'
 import VersusPage from './VersusPage.vue'
 
 const gameRoot = useTemplateRef('gameRoot')
@@ -145,8 +148,6 @@ let focusedOnlineStudyMemberPulseId = 0
 const focusedOnlineStudyMember = ref<{ userId: string; pulseId: number } | null>(null)
 const secondaryMenuOpen = ref(false)
 type DialogMode = 'language' | 'help' | 'settings' | 'import' | 'export' | 'share' | 'shared-room' | 'room-manage'
-type GameImportFormat = 'pgn' | 'fen'
-type GameImportTarget = 'active-game' | 'local-study'
 type SettingsDialogTab = 'volume' | 'appearance' | 'game' | 'study' | 'online' | 'fiveDPGN'
 type StudyOpenSource =
   | { kind: 'local' }
@@ -159,10 +160,11 @@ type MainMenuMode = 'home' | 'versus' | 'study'
 const dialogStack = useDialogStack<DialogMode>()
 const dialogMode = dialogStack.current
 const settingsDialogInitialTab = ref<SettingsDialogTab>('volume')
-const importText = ref('')
-const importError = ref('')
-const importFormat = ref<GameImportFormat>('pgn')
-const importTarget = ref<GameImportTarget>('active-game')
+const onlineMergeAvailable = ref(false)
+let pendingMerge: {
+  requestId: string
+  finish: (error?: string) => void
+} | null = null
 const exportText = ref('')
 const exportFormat = ref<GameExportFormat>('pgn')
 const exportMode = ref<GameExportMode>('tree')
@@ -319,7 +321,7 @@ const WINDOW_KEYBINDING_ACTIONS = [
   'toggleClockPanel',
 ] satisfies GameKeybindingAction[]
 const SETTINGS_KEYBINDING_ACTIONS = ['toggleSettings'] satisfies GameKeybindingAction[]
-const recordActionButtonIds = new Set(['export-5dpgn'])
+const recordActionButtonIds = new Set(['import-5dpgn', 'export-5dpgn'])
 
 const { t, locale } = useI18n({ useScope: 'global' })
 watch(language, value => {
@@ -358,7 +360,7 @@ const {
   touchGame: touchLocalVersusGame,
 } = useLocalVersus()
 const {
-  createStudyFromText: createLocalStudyFromText,
+  createStudyFromDocument: createLocalStudyFromDocument,
   deleteStudy: deleteLocalStudy,
   getStudy: getLocalStudy,
   renameStudy: renameLocalStudy,
@@ -2494,14 +2496,66 @@ function selectLanguage(nextLanguage: Language) {
   closeDialog(false)
 }
 
-function openImportDialog(target: GameImportTarget = 'active-game') {
+function openImportDialog() {
+  if (!activeLocalStudy.value && !activeOnlineStudy.value) return
   playUISound()
   secondaryMenuOpen.value = false
-  importTarget.value = target
-  importFormat.value = 'pgn'
-  importText.value = ''
-  importError.value = ''
   dialogStack.open('import')
+}
+
+const mergeDisabledReason = computed(() => {
+  if (recordHasPendingMoves.value) return t('import.pending')
+  if (!activeOnlineStudy.value) return ''
+  if (onlineConnectionStatus.value !== 'connected') return t('online.reconnecting')
+  if (!onlineMergeAvailable.value) return t('import.serverVersion')
+  return onlineStudySaveStatus.value === 'saving' ? t('import.saving') : ''
+})
+
+function getImportDestination() {
+  const study = activeLocalStudy.value ?? activeOnlineStudy.value
+  if (!study || !game) throw Error('Study closed')
+  return game.getStudyDocument({ id: 'roomId' in study ? study.roomId : study.id, title: study.title })
+}
+
+async function mergeRecord(source: StudyMergeSource, patch: StudyMergePatch, version: number) {
+  if (mergeDisabledReason.value || pendingMerge || !game) throw Error('Study unavailable')
+  const study = activeOnlineStudy.value
+  if (!study) {
+    if (!activeLocalStudy.value || !game.applyStudyPatch(patch, { followPatch: true })) throw Error('Merge failed')
+    return
+  }
+  if (version !== study.version) throw Error('conflict')
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => pendingMerge?.finish('timeout'), 30_000)
+    const finish = (error?: string) => {
+      clearTimeout(timer)
+      pendingMerge = null
+      if (error) {
+        onlineStudySaveStatus.value = 'failed'
+        reject(Error(error))
+      }
+      else resolve()
+    }
+    pendingMerge = { requestId: patch.requestId, finish }
+    try {
+      if (!sendOnlineStudyCommand(study.serverAddress, study.roomId, {
+        type: 'merge-record', source, requestId: patch.requestId,
+      })) finish('disconnect')
+    }
+    catch { finish('disconnect') }
+  })
+}
+
+function finishRecordImport(text: string) {
+  if (text) importFiveDPGNGlyphTemplates(text)
+  closeDialog()
+}
+
+function importNewLocalStudy(document: StudyDocument, text: string) {
+  const study = createLocalStudyFromDocument(document)
+  importFiveDPGNGlyphTemplates(text)
+  returnToMainMenu({ clearSave: false })
+  startStudyGame(study)
 }
 
 function openExportDialog(request: GameExportRequest) {
@@ -2534,20 +2588,18 @@ async function openShareRoomDialog() {
 function closeDialog(playSound = true) {
   if (playSound && dialogMode.value !== 'none') playUISound()
   dialogStack.close()
-  importError.value = ''
   exportCopyStatus.value = ''
   shareCopyStatus.value = ''
 }
 
 function backDialog() {
-  if (dialogMode.value === 'none') return
+  if (dialogMode.value === 'none' || (dialogMode.value === 'import' && pendingMerge)) return
   playUISound()
   if (dialogMode.value === 'settings' && dialogStack.previous.value === 'export') {
     syncExportDialogText()
   }
   dialogStack.back()
   if (dialogStack.stack.value.length === 0) {
-    importError.value = ''
     exportCopyStatus.value = ''
     shareCopyStatus.value = ''
   }
@@ -2613,38 +2665,6 @@ function handleSystemThemeChange() {
   systemPrefersDark.value = systemThemeQuery.matches
 }
 
-function submitImportDialog() {
-  const text = importText.value.trim()
-  if (! text) return
-  playUISound()
-
-  if (importTarget.value === 'local-study') {
-    const result = createLocalStudyFromText(text, {
-      title: t('study.imported'),
-    })
-    if (! result.study) {
-      importError.value = result.error || t('error.importFailed')
-      return
-    }
-    importFiveDPGNGlyphTemplates(text)
-    closeDialog(false)
-    startStudyGame(result.study, { kind: 'local' }, { playSound: false })
-    return
-  }
-
-  if (game) {
-    const error = game.importFiveDPGNText(text)
-    if (error) {
-      importError.value = error === 'Failed to import game record' || error === 'Failed to import 5dpgn'
-        ? t('error.importFailed')
-        : error
-      return
-    }
-    importFiveDPGNGlyphTemplates(text)
-  }
-
-  closeDialog(false)
-}
 
 async function copyExportText() {
   playUISound()
@@ -3481,6 +3501,7 @@ function startOnlineStudyStateSubscription(
             game?.loadStudyDocument(event.room.document, { focus: false, workspace: workspaceId ? getStudyWorkspace(workspaceId) : null })
           }
           onlineAnalysisSaveAvailable.value = event.capabilities?.analysisSave ?? false
+          onlineMergeAvailable.value = event.capabilities?.mergeRecord ?? false
           onlineStudySubmitPending = false
           onlineStudySaveStatus.value = 'saved'
           onlineStudyMembers.value = event.room.members
@@ -3501,14 +3522,17 @@ function startOnlineStudyStateSubscription(
               void syncOnlineStudyState(serverAddress, roomId)
               return
             }
-            const followPatch = onlineStudySubmitPending
-              && isOnlineStudySubmitPatchByUser(event.patch, matchUserId.value)
+            const ownMerge = event.patch.type === 'merge-record' && pendingMerge?.requestId === event.patch.requestId
+            const followPatch = ownMerge || (onlineStudySubmitPending
+              && isOnlineStudySubmitPatchByUser(event.patch, matchUserId.value))
             if (! game?.applyStudyPatch(event.patch, { followPatch })) {
+              if (ownMerge) pendingMerge?.finish('conflict')
               onlineStudySubmitPending = false
               onlineStudySaveStatus.value = 'failed'
               void syncOnlineStudyState(serverAddress, roomId)
               return
             }
+            if (ownMerge) pendingMerge?.finish()
             if (followPatch) onlineStudySubmitPending = false
             if (onlineStudySaveStatus.value === 'saving') onlineStudySaveStatus.value = 'saved'
           }
@@ -3524,6 +3548,11 @@ function startOnlineStudyStateSubscription(
           }
           break
         case 'command-rejected':
+          if (pendingMerge && pendingMerge.requestId === event.requestId) {
+            pendingMerge.finish(event.reason)
+            if (event.currentVersion !== current.version) void syncOnlineStudyState(serverAddress, roomId)
+            break
+          }
           studyAnalysisSaveSession?.receive(event)
           onlineStudySubmitPending = false
           onlineStudySaveStatus.value = 'failed'
@@ -3550,6 +3579,8 @@ function startOnlineStudyStateSubscription(
       },
       onError: () => {
         if (generation !== onlineStudySubscriptionGeneration) return
+        pendingMerge?.finish('disconnect')
+        onlineMergeAvailable.value = false
         studyAnalysisSaveSession?.cancel('Connection closed')
         onlineAnalysisSaveAvailable.value = false
         onlineStudySubmitPending = false
@@ -3648,6 +3679,7 @@ function isOnlineStudySubmitPatchByUser(patch: StudyPatch, userId: string | null
       return !patch.annotations?.length && patch.action.authorId === userId
     case 'create-branch':
       return !patch.annotations?.length && patch.actions.some(action => action.authorId === userId)
+    case 'merge-record':
     case 'remove-future':
     case 'upsert-annotation':
     case 'delete-annotation':
@@ -3661,6 +3693,8 @@ function stopOnlineStudyStateSubscription() {
   onlineStudySubscriptionGeneration += 1
   if (onlineStudyReconnectTimer !== null) window.clearTimeout(onlineStudyReconnectTimer)
   onlineStudyReconnectTimer = null
+  pendingMerge?.finish('disconnect')
+  onlineMergeAvailable.value = false
   studyAnalysisSaveSession?.cancel()
   studyAnalysisSaveSession = null
   onlineAnalysisSaveAvailable.value = false
@@ -4683,66 +4717,19 @@ watch([exportFormat, exportMode], () => {
         @volume-change="playUISound"
       />
 
-      <GameDialog
+      <StudyImportDialog
         v-else-if="dialogMode === 'import'"
         :button-style="menuButtonStyle"
-        :title="t('dialog.importTitle')"
+        :online="!!activeOnlineStudy"
+        :version="activeOnlineStudy?.version ?? 0"
+        :author-id="getRecordAuthorId()"
+        :disabled-reason="mergeDisabledReason"
+        :get-document="getImportDestination"
+        :merge="mergeRecord"
+        @create="importNewLocalStudy"
+        @merged="finishRecordImport"
         @close="closeDialog()"
-      >
-        <div class="export-controls">
-          <div class="settings-row">
-            <span>{{ t('import.format') }}</span>
-            <div class="export-radio-group">
-              <GameToggle
-                v-model="importFormat"
-                type="radio"
-                value="pgn"
-                :style="menuButtonStyle"
-              >
-                <span>{{ t('import.formatPGN') }}</span>
-              </GameToggle>
-              <GameToggle
-                v-model="importFormat"
-                type="radio"
-                value="fen"
-                :style="menuButtonStyle"
-              >
-                <span>{{ t('import.formatFEN') }}</span>
-              </GameToggle>
-            </div>
-          </div>
-        </div>
-        <textarea
-          v-model="importText"
-          class="dialog-textarea"
-          spellcheck="false"
-          autofocus
-        ></textarea>
-        <p
-          class="dialog-message dialog-message-error"
-          :class="{ 'dialog-message--empty': !importError }"
-          aria-live="polite"
-        >
-          {{ importError || t('error.importFailed') }}
-        </p>
-        <template #actions>
-          <GameButton
-            size="small"
-            :style="menuButtonStyle"
-            @click="closeDialog()"
-          >
-            <span>{{ t('button.cancel') }}</span>
-          </GameButton>
-          <GameButton
-            size="small"
-            :style="menuButtonStyle"
-            :disabled="importText.trim().length === 0"
-            @click="submitImportDialog"
-          >
-            <span>{{ t('button.import') }}</span>
-          </GameButton>
-        </template>
-      </GameDialog>
+      />
 
       <GameDialog
         v-else-if="dialogMode === 'export'"

@@ -561,7 +561,26 @@ export const ChatMessageSchema = z.object({
 
 export type ChatMessage = z.infer<typeof ChatMessageSchema>
 
+export const StudyMergeSourceSchema = z.object({
+  fen: z.string().max(100_000),
+  rootBranchId: z.string(),
+  branches: z.array(StudyBranchSchema).min(1).max(512),
+  actions: z.array(StudyActionNodeSchema.extend({
+    action: z.object({ moves: z.array(z.object({ from: CoordSchema, to: CoordSchema })).min(1).max(128) }),
+  })).max(2000),
+  annotations: z.array(StoredRecordAnnotationSchema).max(4000),
+})
+export type StudyMergeSource = z.infer<typeof StudyMergeSourceSchema>
+
 export const StudyPatchSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('merge-record'),
+    requestId: z.string(),
+    branches: z.array(StudyBranchSchema),
+    actions: z.array(StudyActionNodeSchema),
+    annotations: z.array(StoredRecordAnnotationSchema),
+    position: StudyPositionSchema.nullable(),
+  }),
   z.object({
     type: z.literal('append-action'),
     branchId: z.string(),
@@ -600,8 +619,14 @@ export const StudyPatchSchema = z.discriminatedUnion('type', [
 ])
 
 export type StudyPatch = z.infer<typeof StudyPatchSchema>
+export type StudyMergePatch = Extract<StudyPatch, { type: 'merge-record' }>
 
 export const StudyCommandSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('merge-record'),
+    requestId: z.string().min(1).max(100),
+    source: StudyMergeSourceSchema,
+  }),
   z.object({
     type: z.literal('save-analysis'),
     requestId: z.string().min(1).max(100),
@@ -732,7 +757,7 @@ export const StudyStateEventSchema = z.object({
   room: StudyRoomSchema,
   presence: z.array(StudyPresenceSchema),
   chat: z.array(ChatMessageSchema),
-  capabilities: z.object({ analysisSave: z.boolean() }).optional(),
+  capabilities: z.object({ analysisSave: z.boolean(), mergeRecord: z.boolean().optional() }).optional(),
 })
 
 export type StudyStateEvent = z.infer<typeof StudyStateEventSchema>

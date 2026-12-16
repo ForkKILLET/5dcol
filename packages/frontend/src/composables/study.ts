@@ -5,6 +5,8 @@ import * as FiveDPGN from '@5dcol/core/fiveDPGN'
 import {
   RecordCursorSchema,
   StudyDocumentSchema,
+  StoredRecordAnnotationSchema,
+  type StoredRecordAnnotation,
   type StudyDocument,
 } from '@5dcol/shared/protocol'
 import type { GameWorkspaceState } from '@engine/gameState'
@@ -69,6 +71,7 @@ export interface CreateLocalStudyFromTextOptions {
 export interface CreateLocalStudyFromTextResult {
   study: StudyDocument | null
   error: string | null
+  legacyMarkers?: StoredRecordAnnotation[]
 }
 
 const DEFAULT_LOCAL_STUDIES: StoredLocalStudies = {
@@ -208,17 +211,23 @@ export function createStudyDocumentFromText(
   }: CreateLocalStudyFromTextOptions = {},
 ): CreateLocalStudyFromTextResult {
   try {
-    const gameState = FiveDPGN.importGameState(input)
-    const recordDocument = RecordDocument.fromFiveDPGN(input)
+    const parsed = FiveDPGN.parseGame(input)
+    const { initialMultiverse } = FiveDPGN.gameStateFromParsedGame(parsed)
+    const recordDocument = RecordDocument.fromFiveDPGN(parsed)
     const study = recordDocument.toStudyDocument({
       id,
       title,
-      initialMultiverse: gameState.initialMultiverse,
+      initialMultiverse,
       createdAt: now,
       updatedAt: now,
     })
+    const imported = new Set(study.annotations.map(annotation => annotation.id))
+    const legacyMarkers = parsed.studyAnnotations
+      .filter(annotation => annotation.type === 'marker' && !imported.has(annotation.id))
+      .map(annotation => StoredRecordAnnotationSchema.parse(annotation))
     return {
       study: cloneStudyDocument(study),
+      legacyMarkers,
       error: null,
     }
   }

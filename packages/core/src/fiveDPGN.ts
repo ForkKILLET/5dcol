@@ -388,7 +388,10 @@ export const formatContinuation = (
 }
 
 export const importGameState = (input: string): GameState => {
-  const { initialMultiverse, tree } = parseGame(input)
+  return gameStateFromParsedGame(parseGame(input))
+}
+
+export const gameStateFromParsedGame = ({ initialMultiverse, tree }: ParsedGame): GameState => {
   return createGameState(initialMultiverse, actionTreeToMainline(tree))
 }
 
@@ -404,7 +407,7 @@ export const parseStudyGlyphTemplates = (input: string): StudyGlyphTemplate[] =>
   return parseGame(input).studyGlyphTemplates
 }
 
-const parseGame = (input: string): ParsedGame => new Parser(input).parse()
+export const parseGame = (input: string): ParsedGame => new Parser(input).parse()
 
 const actionsToTree = (actions: readonly Action[]): ActionTree => {
   const root: ActionTree = { variations: [] }
@@ -1984,6 +1987,7 @@ const formatStudyAnnotationHeaders = (
           author: getStudyAnnotationMemberIndex(memberIndexes, annotation.authorId),
           branch: annotation.target.branchId,
           at: formatMarkerCoord(annotation.target.coord, annotation.target.m, boardSize),
+          ...(annotation.color ? { color: annotation.color } : {}),
           ...(annotation.label ? { label: annotation.label } : {}),
         }) })
         break
@@ -2002,6 +2006,7 @@ const formatStudyAnnotationHeaders = (
             Coord.boardIndex(annotation.target.to, annotation.target.toPlayer ?? Player.W),
             boardSize,
           ),
+          ...(annotation.color ? { color: annotation.color } : {}),
           ...(annotation.label ? { label: annotation.label } : {}),
         }) })
         break

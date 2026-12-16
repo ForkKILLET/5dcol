@@ -1,38 +1,14 @@
-import type { APIRequestContext, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { importGameState } from '../packages/core/src/fiveDPGN'
 import type { StudyRoomEvent } from '../packages/shared/src/protocol'
 import { test, expect } from './fixtures/backend'
 import { configureTimedAnalysis } from './fixtures/analysis'
+import { createRoom, cursor, openStudy, state } from './fixtures/study'
 
 test.setTimeout(90_000)
 
-async function createRoom(request: APIRequestContext, backendURL: string) {
-  const response = await request.post(`${backendURL}/studies`, { data: { name: 'Engine online E2E', private: false, nickname: 'Owner' } })
-  expect(response.ok()).toBe(true)
-  return response.json()
-}
-
-async function state(request: APIRequestContext, backendURL: string, id: string) {
-  return (await request.get(`${backendURL}/studies/${id}/state`)).json()
-}
-
-async function openStudy(page: Page, serverAddress: string, roomId: string, userId: string) {
-  await page.addInitScript(({ serverAddress, roomId, userId }) => {
-    if (sessionStorage.getItem('online-engine-seeded')) return
-    sessionStorage.setItem('online-engine-seeded', '1')
-    localStorage.setItem('5dcol.settings', JSON.stringify({ autoEnterLastRoom: true }))
-    localStorage.setItem('5dcol.matchUserId', userId)
-    localStorage.setItem('5dcol.lastRoom', JSON.stringify({ kind: 'online-study', serverAddress, roomId, updatedAt: Date.now() }))
-  }, { serverAddress, roomId, userId })
-  await page.goto('/')
-  const loading = page.locator('.loading-backdrop')
-  await loading.or(page.locator('.toolbar-secondary')).first().waitFor({ state: 'visible' })
-  if (await loading.isVisible()) await loading.getByRole('button').click({ timeout: 30_000 })
-  await expect(page.locator('.toolbar-secondary')).toBeVisible()
-  await expect(page.getByText('Online study - Saved', { exact: true })).toBeVisible()
-}
 
 async function openEngine(page: Page) {
   await page.getByRole('button', { name: 'Add panel', exact: true }).first().click()
@@ -47,12 +23,6 @@ async function openEngine(page: Page) {
   return panel
 }
 
-async function cursor(page: Page) {
-  return page.evaluate(() => {
-    const values = JSON.parse(localStorage.getItem('5dcol.studyWorkspaces')!).workspaces
-    return (Object.values(values)[0] as { recordCursor: { recordLineId: number, recordActionIndex: number } }).recordCursor
-  })
-}
 
 test('keeps draft completion private until the whole turn is submitted', async ({ page, request, backendURL }, testInfo) => {
   const source = readFileSync(join(__dirname, '../test/fixtures/records/engine-multi-board.5dpgn'), 'utf8')

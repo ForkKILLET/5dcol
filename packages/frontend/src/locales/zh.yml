@@ -266,6 +266,8 @@ dialog.helpText: |
 
   研讨中可以给大步添加评论，给小步添加标注，并在棋盘上添加格子标记或箭头标记。多人在线研讨中，评论、标记、游标和成员状态会使用参与者颜色区分；成员和聊天面板用于查看成员、跟随成员和聊天。
 
+  在棋谱面板点击“导入”，可以合并初始局面相同的棋谱，也可以新建本地研讨。合并会保留已有分支，只添加新的大步和选中的评论、标注及标记。在线研讨的所有参与者都可以合并，新增内容对全房间可见。
+
   人机对局
 
   创建本地对局时，将对手设为“引擎”，选择执棋颜色和难度。高级设置中可调整用时管理和开局库。
@@ -278,8 +280,26 @@ dialog.helpText: |
 
   面板与设置
 
-  记谱、小地图、轴视图、聊天、成员、棋钟等功能都可以作为面板显示，并可调整布局。导入和导出功能可以在对应的创建或导出界面中使用；5DPGN、外观、游戏行为、研讨显示方式和键盘绑定都可以在设置中调整。
+  棋谱、小地图、轴视图、聊天、成员、棋钟等功能都可以作为面板显示，并可调整布局。可以在棋谱面板导出棋谱，在设置中调整 5DPGN、外观、游戏行为、研讨显示方式和键盘绑定。
 dialog.importTitle: "导入"
+import.current: "当前研讨"
+import.local: "新建本地研讨"
+import.markers: "标记"
+import.skipped: "已跳过 {count} 个无法确定所属分支的标记。"
+import.merge: "合并"
+import.shared: "合并到共享研讨"
+import.summary: "复用 {reused} 个大步，新增 {added} 个大步"
+import.branches: "新增 {count} 个分支"
+import.duplicate: "没有新增内容。"
+import.different: "初始局面不同，无法合并。你仍可以新建本地研讨。"
+import.large: "棋谱过大，无法合并。请尝试导入较短的分支。"
+import.invalid: "棋谱包含非法或未完成的回合。"
+import.failed: "未能确认合并结果，请核对预览后重试。"
+import.saving: "保存中…"
+import.changed: "研讨已有变化，请核对更新后的预览再合并。"
+import.review: "核对更改"
+import.serverVersion: "此服务器尚不支持合并棋谱。"
+import.pending: "请先提交或撤销未提交的小步，再合并棋谱。"
 dialog.exportTitle: "导出"
 dialog.shareRoomTitle: "分享房间"
 dialog.sharedRoomTitle: "分享的房间"

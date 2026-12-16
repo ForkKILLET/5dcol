@@ -1,4 +1,6 @@
 import { Action, GameState, type Action as CoreAction } from '@5dcol/core'
+import { planStudyMerge } from './studyMerge.js'
+export { getStudyMergeSource, planStudyMerge } from './studyMerge.js'
 import type {
   StudyActionNode,
   StudyBranch,
@@ -41,6 +43,15 @@ export function createStudyPatchFromCommand(
   options: StudyDocumentMutationOptions = {},
 ): StudyCommandPatchResult {
   switch (command.type) {
+    case 'merge-record': {
+      try {
+        const patch = planStudyMerge(room.document, command.source, authorId, command.requestId, options)
+        return patch.actions.length || patch.annotations.length ? { patch } : { reason: 'conflict' }
+      }
+      catch {
+        return { reason: 'unsupported' }
+      }
+    }
     case 'save-analysis':
       return createStudyAnalysisPatch(room.document, authorId, command, options)
     case 'submit-action':
@@ -92,6 +103,15 @@ export function applyStudyPatchToStudyRoom(
 ) {
   const now = getNow(options)
   switch (patch.type) {
+    case 'merge-record': {
+      const existing = new Map(room.document.branches.map(branch => [branch.id, branch]))
+      for (const node of patch.actions) existing.get(node.branchId)?.actionIds.push(node.id)
+      room.document.branches.push(...patch.branches)
+      room.document.actions.push(...patch.actions)
+      room.document.annotations.push(...patch.annotations)
+      room.document.updatedAt = now
+      break
+    }
     case 'append-action': {
       const branch = room.document.branches.find(branch => branch.id === patch.branchId)
       if (! branch) break

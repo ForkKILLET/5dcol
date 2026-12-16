@@ -282,6 +282,7 @@ export class MatchClient {
     options: MatchRoomStateSubscriptionOptions = {},
   ): StudyRoomStateSubscription {
     const query = new URLSearchParams()
+    query.set('mergeRecord', '1')
     if (userId) query.set('userId', userId)
     const suffix = query.size > 0 ? `?${query.toString()}` : ''
     const socket = new WebSocket(

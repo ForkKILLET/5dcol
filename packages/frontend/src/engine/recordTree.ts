@@ -79,11 +79,12 @@ export class RecordDocument {
     return document
   }
 
-  public static fromFiveDPGN(input: string): RecordDocument {
-    const document = RecordDocument.fromActionTree(stripActionTreeAnnotations(FiveDPGN.parseActionTree(input)))
+  public static fromFiveDPGN(input: string | ReturnType<typeof FiveDPGN.parseGame>): RecordDocument {
+    const parsed = typeof input === 'string' ? FiveDPGN.parseGame(input) : input
+    const document = RecordDocument.fromActionTree(stripActionTreeAnnotations(parsed.tree))
     document.replaceAnnotations([
       ...document.annotations,
-      ...document.toRecordAnnotations(FiveDPGN.parseStudyAnnotations(input)),
+      ...document.toRecordAnnotations(parsed.studyAnnotations),
     ])
     return document
   }
@@ -202,9 +203,19 @@ export class RecordDocument {
     return this.getAnnotations()
   }
 
-  public serializeFiveDPGNAnnotations(): FiveDPGN.StudyAnnotation[] {
+  public serializeFiveDPGNAnnotations(currentLineOnly = false): FiveDPGN.StudyAnnotation[] {
+    // PGN assigns line numbers in variation order, not the order the branches were created.
+    const lineIds = new Map<number, number>()
+    const visit = (line: RecordLine) => {
+      lineIds.set(line.id, lineIds.size)
+      if (currentLineOnly) return
+      for (let i = 0; i <= line.actions.length; i++) {
+        for (const child of line.branchLineIdsBeforeAction.get(i) ?? []) visit(this.lines.get(child)!)
+      }
+    }
+    visit(this.lines.get(currentLineOnly ? this.activeLineId : 0)!)
     return this.annotations
-      .map(annotation => this.toFiveDPGNAnnotation(annotation))
+      .map(annotation => this.toFiveDPGNAnnotation(annotation, lineIds))
       .filter((annotation): annotation is FiveDPGN.StudyAnnotation => annotation !== null)
   }
 
@@ -328,6 +339,28 @@ export class RecordDocument {
 
   public applyStudyPatch(patch: StudyPatch): boolean {
     switch (patch.type) {
+      case 'merge-record': {
+        const branches = new Map(patch.branches.map(branch => [branch.id, branch]))
+        const lines = new Map([...this.lines.values()].map(line => [line.branchId, line]))
+        for (const node of patch.actions) {
+          const line = lines.get(node.branchId)
+          if (line) {
+            line.actions.push(node.action)
+            line.actionIds.push(node.id)
+            line.actionAuthorIds.push(node.authorId)
+            line.actionCreatedAts.push(node.createdAt)
+          }
+          else {
+            const branch = branches.get(node.branchId)
+            if (!branch || !this.applyCreateStudyBranchPatch({
+              type: 'create-branch', branch: { ...branch, actionIds: [node.id] }, actions: [node],
+            })) return false
+            lines.set(branch.id, this.getLineByBranchId(branch.id)!)
+          }
+        }
+        this.annotations.push(...patch.annotations)
+        return true
+      }
       case 'append-action':
         return this.applyAppendStudyActionPatch(patch)
           && (patch.annotations?.every(annotation => this.upsertAnnotation(annotation)) ?? true)
@@ -1302,10 +1335,14 @@ export class RecordDocument {
         : null
     }
 
-    return annotation as RecordAnnotation
+    const target = annotation.target
+    if (target.type !== 'square' && target.type !== 'arrow') return null
+    const match = /^line:(\d+)$/.exec(target.branchId)
+    const line = match ? this.lines.get(Number(match[1])) : this.lines.size === 1 ? this.lines.get(0) : undefined
+    return line ? { ...annotation, target: { ...target, branchId: line.branchId } } : null
   }
 
-  private toFiveDPGNAnnotation(annotation: RecordAnnotation): FiveDPGN.StudyAnnotation | null {
+  private toFiveDPGNAnnotation(annotation: RecordAnnotation, lineIds: Map<number, number>): FiveDPGN.StudyAnnotation | null {
     if (annotation.type === 'comment') {
       const target = this.getActionTargetById(annotation.target.actionId)
       return target
@@ -1313,7 +1350,7 @@ export class RecordDocument {
             ...annotation,
             target: {
               type: 'action',
-              lineId: target.line.id,
+              lineId: lineIds.get(target.line.id) ?? target.line.id,
               actionIndex: target.actionIndex,
               position: annotation.target.position,
             },
@@ -1328,7 +1365,7 @@ export class RecordDocument {
             ...annotation,
             target: {
               type: 'move',
-              lineId: target.line.id,
+              lineId: lineIds.get(target.line.id) ?? target.line.id,
               actionIndex: target.actionIndex,
               moveIndex: annotation.target.moveIndex,
             },
@@ -1336,7 +1373,11 @@ export class RecordDocument {
         : null
     }
 
-    return annotation as FiveDPGN.StudyAnnotation
+    const target = annotation.target
+    if (target.type !== 'square' && target.type !== 'arrow') return null
+    const line = this.getLineByBranchId(target.branchId)
+    const index = line && lineIds.get(line.id)
+    return index === undefined ? null : { ...annotation, target: { ...target, branchId: `line:${index}` } }
   }
 
   private getActionCommentTexts(
