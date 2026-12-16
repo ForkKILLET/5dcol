@@ -84,7 +84,7 @@ const SharedRoomResourcePayloadSchema = z.object({
   room: z.string(),
 })
 const StoredOnlineGameSchema = z.object({
-  serverAddress: z.string(),
+  serverAddress: z.string().transform(normalizeOnlineServerAddress),
   roomId: z.string(),
   roomName: z.string(),
   userId: z.string(),

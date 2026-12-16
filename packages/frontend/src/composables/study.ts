@@ -9,6 +9,7 @@ import {
 } from '@5dcol/shared/protocol'
 import type { GameWorkspaceState } from '@engine/gameState'
 import { RecordDocument } from '@engine/recordTree'
+import { LEGACY_SERVER, OFFICIAL_SERVER } from './online'
 import { useStorageRef } from './storage'
 
 export const LOCAL_STUDIES_STORAGE_KEY = '5dcol.localStudies'
@@ -259,7 +260,16 @@ function getStoredStudyWorkspaces(): Ref<StoredStudyWorkspaces> {
     DEFAULT_STUDY_WORKSPACES,
     {
       deep: true,
-      parse: raw => StoredStudyWorkspacesSchema.parse(JSON.parse(raw) as unknown),
+      parse: raw => {
+        const stored = StoredStudyWorkspacesSchema.parse(JSON.parse(raw) as unknown)
+        const prefix = `online:${LEGACY_SERVER}:`
+        for (const [key, workspace] of Object.entries(stored.workspaces)) {
+          if (!key.startsWith(prefix)) continue
+          stored.workspaces[`online:${OFFICIAL_SERVER}:${key.slice(prefix.length)}`] ??= workspace
+          delete stored.workspaces[key]
+        }
+        return stored
+      },
       serialize: value => JSON.stringify(StoredStudyWorkspacesSchema.parse(value)),
     },
   )

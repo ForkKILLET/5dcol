@@ -7,8 +7,11 @@ export const ONLINE_CUSTOM_SERVERS_STORAGE_KEY = '5dcol.onlineCustomServers'
 export const ONLINE_SERVER_ORDER_STORAGE_KEY = '5dcol.onlineServerOrder'
 export const ONLINE_SERVER_INFO_CACHE_STORAGE_KEY = '5dcol.onlineServerInfoCache'
 
+export const OFFICIAL_SERVER = 'https://5dcol.icelava.top'
+export const LEGACY_SERVER = 'https://genshin.oi.dog:5161'
+
 export const DEFAULT_ONLINE_SERVERS: Record<string, { name: string }> = {
-  'https://genshin.oi.dog:5161': { name: 'Server (China)' },
+  [OFFICIAL_SERVER]: { name: 'Server (China)' },
   'http://localhost:5161': { name: 'Debug Server' },
 }
 
@@ -116,6 +119,9 @@ export function useOnlineServers() {
 export function normalizeOnlineServerAddress(address: string) {
   const trimmed = address.trim()
   if (! trimmed) return ''
+  const origin = trimmed.replace(/\/+$/, '').toLowerCase()
+  if (origin === OFFICIAL_SERVER || origin === LEGACY_SERVER || origin === 'genshin.oi.dog:5161'
+    || origin === 'http://genshin.oi.dog:5161' || origin === '5dcol.icelava.top') return OFFICIAL_SERVER
   return /^https?:\/\//.test(trimmed) ? trimmed : `http://${trimmed}`
 }
 
