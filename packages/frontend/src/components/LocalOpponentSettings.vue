@@ -7,6 +7,8 @@ const type = defineModel<'human' | 'engine'>('type', { required: true })
 const color = defineModel<'white' | 'black' | 'random'>('color', { required: true })
 const skillLevel = defineModel<number>('skillLevel', { required: true })
 const seconds = defineModel<number>('seconds', { required: true })
+const timeMode = defineModel<'automatic' | 'fixed'>('timeMode', { required: true })
+const book = defineModel<boolean>('book', { required: true })
 const { t } = useI18n()
 </script>
 
@@ -33,10 +35,18 @@ const { t } = useI18n()
         <span>{{ t('opponent.skill') }}</span>
         <select v-model.number="skillLevel"><option v-for="level in 8" :key="level" :value="level">{{ level }}</option></select>
       </label>
-      <label class="opponent-row">
-        <span>{{ t('opponent.time') }}</span>
-        <span><input v-model.number="seconds" type="number" min="0.25" max="10" step="0.25" /> s</span>
-      </label>
+      <details class="opponent-advanced">
+        <summary>{{ t('opponent.advanced') }}</summary>
+        <label class="opponent-row">
+          <span>{{ t('opponent.timeMode') }}</span>
+          <select v-model="timeMode"><option value="automatic">{{ t('opponent.automatic') }}</option><option value="fixed">{{ t('opponent.fixed') }}</option></select>
+        </label>
+        <label v-if="timeMode === 'fixed'" class="opponent-row">
+          <span>{{ t('opponent.time') }}</span>
+          <span><input v-model.number="seconds" type="number" min="0.25" max="10" step="0.25" /> s</span>
+        </label>
+        <div class="opponent-row"><span>{{ t('opponent.book') }}</span><GameToggle v-model="book" type="checkbox" :title="t('opponent.book')" :aria-label="t('opponent.book')" /></div>
+      </details>
       <p v-if="error" class="opponent-error" role="alert">{{ error }}</p>
     </template>
   </section>
@@ -50,4 +60,6 @@ select, input { box-sizing: border-box; height: 32px; max-width: 100%; padding: 
 select { min-width: 76px; }
 input { width: 96px; }
 .opponent-error { margin: 0; color: var(--button-danger-border-color, var(--button-text-color)); font-size: 16px; overflow-wrap: anywhere; }
+.opponent-advanced > summary { cursor: pointer; font-size: 18px; }
+.opponent-advanced .opponent-row { margin-top: 16px; }
 </style>

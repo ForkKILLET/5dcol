@@ -13,6 +13,31 @@ engine.start: "Start analysis"
 engine.stop: "Stop analysis"
 engine.time: "Time"
 engine.lines: "Lines"
+engine.linesCount: "1 line | {count} lines"
+engine.findMoves: "Find remaining moves"
+engine.ready: "Ready"
+engine.book: "Opening book"
+engine.bookWeight: "Relative weight"
+engine.bookError: "Opening book unavailable"
+engine.outOfBook: "Out of book"
+engine.noBookMoves: "No recommended moves"
+engine.remaining: "Remaining moves"
+engine.pending: "1 move played | {count} moves played"
+engine.addMoves: "Add moves"
+engine.noCompletion: "No continuation found for these moves."
+engine.settings: "Analysis settings"
+engine.limit: "Search limit"
+engine.deeper: "Go deeper"
+engine.locate: "Locate in record"
+engine.position: "Position {index}"
+engine.analyseBranch: "Analyse this branch"
+engine.previewLine: "Candidate preview"
+engine.previewStep: "Preview {index}/{total}"
+engine.previousPreview: "Previous preview action"
+engine.nextPreview: "Next preview action"
+engine.exitPreview: "Exit candidate preview"
+engine.previewAt: "Preview through action {index}"
+engine.expandLine: "Expand or collapse candidate line"
 engine.depth: "Depth"
 engine.nodes: "nodes"
 engine.preview: "Preview action"
@@ -28,6 +53,7 @@ engine.scoreHint: "White's normalised advantage, not pawn units."
 engine.mateHint: "Estimated mate, not a verified game result."
 engine.license: "Engine version, GPL license and corresponding source"
 engine.batch.title: "Branch analysis"
+engine.batch.time: "Time per position"
 engine.batch.from: "From"
 engine.batch.to: "To"
 engine.batch.budget: "{count} positions / up to {seconds}s thinking"
@@ -68,9 +94,15 @@ opponent.random: "Random"
 opponent.skill: "Skill level"
 opponent.level: "Level {level}"
 opponent.time: "Thinking time"
+opponent.advanced: "Advanced"
+opponent.timeMode: "Time management"
+opponent.automatic: "Automatic"
+opponent.fixed: "Fixed per action"
+opponent.book: "Opening book"
 opponent.pause: "Pause engine"
 opponent.resume: "Resume engine"
 opponent.retry: "Retry engine turn"
+opponent.upgrade: "Use Kairos {version}"
 opponent.takeover: "Play both sides"
 opponent.phase.idle: "Your turn"
 opponent.phase.loading: "Loading engine..."
@@ -233,6 +265,16 @@ dialog.helpText: |
   Study tools
 
   In Study, actions can have comments, moves can have glyphs, and boards can have square or arrow markers. In online studies, comments, markers, cursors, and member status use participant colors. The Members and Chat panels are used for member presence, following, and conversation.
+
+  Playing against Kairos
+
+  Create a local Versus game and choose Engine as your opponent. Choose your color and skill level. Advanced settings let you change time management and the opening book.
+
+  Study analysis
+
+  Add the Engine panel and start analysis. Click a candidate action to preview it without moving the cursor. Save the full line or insert just the next action. During an unfinished turn, Find remaining moves suggests a completion. Add moves lets you review or undo it before submitting.
+
+  Branch analysis evaluates a range of positions. Analysis runs on your device. In online studies, previews are private; saving, inserting or submitting changes the shared record.
 
   Panels and settings
 

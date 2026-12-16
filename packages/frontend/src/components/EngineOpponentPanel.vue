@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { EngineOpponent } from '@/analysis/opponent'
 import type { EngineMatchSnapshot } from '@/analysis/engineMatch'
@@ -8,11 +8,14 @@ import GameButton from './GameButton.vue'
 import GameIcon from './GameIcon.vue'
 import GamePanel from './GamePanel.vue'
 
-defineProps<{ opponent: EngineOpponent, snapshot: EngineMatchSnapshot }>()
-const emit = defineEmits<{ toggle: [], retry: [], takeover: [], minHeightChange: [height: number] }>()
+const props = defineProps<{ opponent: EngineOpponent, snapshot: EngineMatchSnapshot }>()
+const emit = defineEmits<{ toggle: [], retry: [], upgrade: [], takeover: [], minHeightChange: [height: number] }>()
+const unavailable = computed(() => props.opponent.build !== KAIROS_BUILD.sha256)
 const { t } = useI18n()
 const sourceUrl = new URL(`${import.meta.env.BASE_URL}assets/engines/kairos/README.txt`, window.location.href).href
-onMounted(() => emit('minHeightChange', 150))
+const updateHeight = () => emit('minHeightChange', unavailable.value ? 220 : 150)
+onMounted(updateHeight)
+watch(unavailable, updateHeight)
 </script>
 
 <template>
@@ -23,11 +26,15 @@ onMounted(() => emit('minHeightChange', 150))
       <GameButton shape="circle" size="tiny" :aria-label="t(opponent.paused ? 'opponent.resume' : 'opponent.pause')" :title="t(opponent.paused ? 'opponent.resume' : 'opponent.pause')" @click="emit('toggle')">
         <GameIcon :name="opponent.paused ? 'play' : 'stop'" />
       </GameButton>
-      <GameButton v-if="snapshot.phase === 'error'" shape="circle" size="tiny" :title="t('opponent.retry')" :aria-label="t('opponent.retry')" @click="emit('retry')"><GameIcon name="reset" /></GameButton>
+      <GameButton v-if="snapshot.phase === 'error' && !unavailable" shape="circle" size="tiny" :title="t('opponent.retry')" :aria-label="t('opponent.retry')" @click="emit('retry')"><GameIcon name="reset" /></GameButton>
     </div>
-    <div class="opponent-meta">{{ t(opponent.player === 0 ? 'axisView.white' : 'axisView.black') }} / {{ t('opponent.level', { level: opponent.skillLevel }) }} / {{ opponent.movetime / 1000 }}s</div>
+    <div class="opponent-meta">{{ t(opponent.player === 0 ? 'axisView.white' : 'axisView.black') }} / {{ t('opponent.level', { level: opponent.skillLevel }) }} / {{ opponent.timeMode === 'automatic' ? t('opponent.automatic') : `${opponent.movetime / 1000}s` }}<span v-if="opponent.book"> / {{ t('opponent.book') }}</span></div>
     <div class="opponent-status" role="status">{{ t(`opponent.phase.${snapshot.phase}`) }}</div>
-    <div v-if="snapshot.error" class="opponent-error" role="alert">
+    <template v-if="unavailable">
+      <div class="opponent-error" role="alert">{{ t('engine.error.version') }}</div>
+      <GameButton size="tiny" @click="emit('upgrade')">{{ t('opponent.upgrade', { version: KAIROS_BUILD.engine.slice(0, 7) }) }}</GameButton>
+    </template>
+    <div v-else-if="snapshot.error" class="opponent-error" role="alert">
       {{ t(`engine.error.${snapshot.error.code}`) }}
       <details><summary>{{ t('engine.details') }}</summary><p>{{ snapshot.error.message }}</p></details>
     </div>

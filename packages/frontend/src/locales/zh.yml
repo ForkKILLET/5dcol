@@ -13,12 +13,37 @@ engine.start: "开始分析"
 engine.stop: "停止分析"
 engine.time: "时间"
 engine.lines: "候选数"
+engine.settings: "分析设置"
+engine.limit: "搜索限制"
+engine.deeper: "继续加深"
+engine.locate: "在棋谱中定位"
+engine.position: "局面 {index}"
+engine.analyseBranch: "分析此分支"
+engine.previewLine: "候选线路预览"
+engine.previewStep: "预览 {index}/{total}"
+engine.previousPreview: "预览上一步"
+engine.nextPreview: "预览下一步"
+engine.exitPreview: "退出候选预览"
+engine.previewAt: "预览至第 {index} 步"
+engine.expandLine: "展开或折叠候选线路"
 engine.depth: "深度"
 engine.nodes: "节点"
 engine.preview: "预览行动"
 engine.save: "保存完整分支"
 engine.saving: "正在保存分析…"
 engine.insertNext: "仅插入下一步"
+engine.linesCount: "{count} 条候选"
+engine.findMoves: "分析剩余走法"
+engine.ready: "就绪"
+engine.book: "开局库"
+engine.bookWeight: "相对权重"
+engine.bookError: "开局库查询失败"
+engine.outOfBook: "局面不在开局库中"
+engine.noBookMoves: "暂无推荐着法"
+engine.remaining: "剩余走法"
+engine.pending: "已走 {count} 步"
+engine.addMoves: "补入走法"
+engine.noCompletion: "未找到能补全当前回合的走法。"
 engine.noScore: "暂无评分"
 engine.continuation: "{count} 个行动"
 engine.continuationLimited: "前 {count} 个行动"
@@ -28,6 +53,7 @@ engine.scoreHint: "白方的归一化优势，不是兵值。"
 engine.mateHint: "搜索估计的将杀，不是经验证的对局结果。"
 engine.license: "引擎版本、GPL 许可证和对应源码"
 engine.batch.title: "分支分析"
+engine.batch.time: "每局面用时"
 engine.batch.from: "起点"
 engine.batch.to: "终点"
 engine.batch.budget: "{count} 个局面 / 最多 {seconds} 秒思考"
@@ -68,9 +94,15 @@ opponent.random: "随机"
 opponent.skill: "难度等级"
 opponent.level: "等级 {level}"
 opponent.time: "思考时间"
+opponent.advanced: "高级设置"
+opponent.timeMode: "用时管理"
+opponent.automatic: "自动"
+opponent.fixed: "每回合固定用时"
+opponent.book: "开局库"
 opponent.pause: "暂停引擎"
 opponent.resume: "继续引擎"
 opponent.retry: "重试引擎回合"
+opponent.upgrade: "改用 Kairos {version}"
 opponent.takeover: "双边手动操作"
 opponent.phase.idle: "轮到你了"
 opponent.phase.loading: "正在加载引擎..."
@@ -233,6 +265,16 @@ dialog.helpText: |
   研讨工具
 
   研讨中可以给大步添加评论，给小步添加标注，并在棋盘上添加格子标记或箭头标记。多人在线研讨中，评论、标记、游标和成员状态会使用参与者颜色区分；成员和聊天面板用于查看成员、跟随成员和聊天。
+
+  人机对局
+
+  创建本地对局时，将对手设为“引擎”，选择执棋颜色和难度。高级设置中可调整用时管理和开局库。
+
+  研讨分析
+
+  添加“引擎”面板，点击“开始分析”。点击候选着法可预览变化，棋谱游标保持原位。可以保存完整分支，或仅插入下一步。回合尚未走完时，可选择“分析剩余走法”，再点击“补入走法”，确认后自行提交。补入的小步可以逐步撤销。
+
+  分支分析可以评估指定区间。分析在本机运行。在在线研讨室中，预览仅自己可见，保存分支、插入大步或提交回合会修改共享棋谱。
 
   面板与设置
 

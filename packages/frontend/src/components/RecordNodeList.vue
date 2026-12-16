@@ -11,6 +11,7 @@ const props = defineProps<{
   nodes: RecordDisplayNode[]
   activeBranchLineId: number | null
   collapsedBranchLineIds: ReadonlySet<number>
+  canAnalyse?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -19,6 +20,7 @@ const emit = defineEmits<{
   beforeLeave: [element: Element]
   toggleBranchMenu: [recordLineId: number]
   toggleBranchCollapsed: [recordLineId: number]
+  analyseBranch: [recordLineId: number]
 }>()
 
 defineSlots<{
@@ -151,6 +153,11 @@ function setBranchTransitionHeight(element: Element) {
               </span>
             </span>
             <GameButton
+              v-if="canAnalyse" size="tiny" shape="circle"
+              :title="t('engine.analyseBranch')" :aria-label="t('engine.analyseBranch')"
+              @click.stop="emit('analyseBranch', node.recordLineId!)"
+            ><GameIcon name="engine" /></GameButton>
+            <GameButton
               size="tiny"
               shape="circle"
               :pressed-indicator="false"
@@ -173,11 +180,13 @@ function setBranchTransitionHeight(element: Element) {
             :nodes="node.children"
             :active-branch-line-id="activeBranchLineId"
             :collapsed-branch-line-ids="collapsedBranchLineIds"
+            :can-analyse="canAnalyse"
             @before-enter="emit('beforeEnter', $event)"
             @enter="emit('enter', $event)"
             @before-leave="emit('beforeLeave', $event)"
             @toggle-branch-menu="emit('toggleBranchMenu', $event)"
             @toggle-branch-collapsed="emit('toggleBranchCollapsed', $event)"
+            @analyse-branch="emit('analyseBranch', $event)"
           >
             <template #row="{ row }">
               <slot

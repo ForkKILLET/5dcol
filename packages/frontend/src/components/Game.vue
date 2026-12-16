@@ -95,7 +95,10 @@ import EngineOpponentPanel from './EngineOpponentPanel.vue'
 import { EngineMatchSession, type EngineMatchSnapshot } from '@/analysis/engineMatch'
 import { StudyAnalysisSaveSession } from '@/analysis/studySave'
 import { isSameAnalysisBranch, type AnalysisBranch } from '@/analysis/branch'
+import type { AnalysisPreviewRequest, AnalysisSaveRequest } from '@/analysis/preview'
+import type { DraftCompletion } from '@/analysis/draft'
 import { KairosProvider } from '@/analysis/kairos/provider'
+import { KAIROS_BUILD } from '@/analysis/kairos/build'
 import RecoveryDialog from './RecoveryDialog.vue'
 import RoomManagePanel from './RoomManagePanel.vue'
 import SettingsDialog from './SettingsDialog.vue'
@@ -216,7 +219,11 @@ const viewPlayer = useStorageRef<Player>(VIEW_PLAYER_STORAGE_KEY, Player.W, {
 const gameSettings = useGameSettings()
 const clockAvailable = computed(() => gameStarted.value && onlineSession.value !== null && onlineClock.value !== null)
 const enginePosition = shallowRef<CoreGameState | null>(null)
+const canCompleteDraft = ref(false)
 const engineBranch = shallowRef<AnalysisBranch | null>(null)
+const engineBatchRequest = shallowRef<{ id: number, lineId: number, branch: AnalysisBranch, studyId: string } | null>(null)
+const enginePreview = shallowRef<AnalysisPreviewRequest | null>(null)
+const enginePreviewExitId = ref(0)
 const localEngineOpponent = computed(() => {
   const opponent = activeLocalVersus.value?.opponent
   return opponent?.type === 'engine' ? opponent : null
@@ -984,8 +991,17 @@ function importFiveDPGNGlyphTemplates(input: string) {
 
 function updateRecord(request: GameExportRequest) {
   enginePosition.value = game?.getAnalysisState() ?? null
+  canCompleteDraft.value = game?.canCompleteDraft() ?? false
   const branch = game?.getAnalysisBranch() ?? null
   if (!isSameAnalysisBranch(engineBranch.value, branch)) engineBranch.value = branch
+  const batchRequest = engineBatchRequest.value
+  if (batchRequest?.studyId === getActiveStudyWorkspaceId()) {
+    const requestedBranch = game?.getAnalysisBranch(batchRequest.lineId) ?? null
+    if (!requestedBranch) engineBatchRequest.value = null
+    else if (!isSameAnalysisBranch(batchRequest.branch, requestedBranch)) {
+      engineBatchRequest.value = { ...batchRequest, branch: requestedBranch }
+    }
+  }
   recordText.value = request.text
   recordActions.value = request.actions
   recordHasPendingMoves.value = request.hasPendingMoves
@@ -1012,6 +1028,26 @@ function updateRecord(request: GameExportRequest) {
 function syncEngineMatch() {
   const local = activeLocalVersus.value
   engineMatchSession?.setPosition(enginePosition.value, `${local?.id}:${recordCurrentCursor.value.recordLineId}:${recordCurrentActionIndex.value}`, Boolean(game?.canEnginePlay()))
+}
+
+function attachEngineOpponent(localGame: Game) {
+  const opponent = localEngineOpponent.value
+  if (!opponent) return
+  engineMatchSession = new EngineMatchSession(new KairosProvider(), opponent,
+    snapshot => { engineMatchSnapshot.value = snapshot },
+    (action, position) => game === localGame && localGame.playEngineAction(action, position),
+    () => localGame.cancelEngineAction(),
+  )
+}
+
+function upgradeEngineOpponent() {
+  const local = activeLocalVersus.value
+  if (!game || !local || local.opponent.type !== 'engine' || local.opponent.build === KAIROS_BUILD.sha256) return
+  if (!setLocalVersusOpponent(local.id, { ...local.opponent, build: KAIROS_BUILD.sha256 })) return
+  engineMatchSession?.dispose()
+  activeLocalVersus.value = getLocalVersusGame(local.id)
+  attachEngineOpponent(game)
+  syncEngineMatch()
 }
 
 function setEngineOpponentPaused(paused: boolean) {
@@ -1767,10 +1803,12 @@ function prepareRecordPanelOpen() {
 }
 
 function getPanelStackTop(_side: GamePanelSide): string {
+  if (viewportWidth.value <= 600) return 'calc(var(--button-top) + var(--button-height) + 12px)'
   return 'var(--button-top)'
 }
 
 function getPanelStackBottom(_side: GamePanelSide): string {
+  if (viewportWidth.value <= 600) return 'calc(var(--button-top) + var(--button-height) + 80px)'
   return 'calc(var(--button-top) + var(--button-height) + var(--button-shadow-offset) + var(--button-content-gap) * 2)'
 }
 
@@ -1988,6 +2026,40 @@ function focusEnginePosition(position: StudyPosition) {
   if (recordHasPendingMoves.value) return
   const cursor = resolveRecordCursorTarget(game?.getRecordCursorFromStudyPosition(position))
   if (cursor) rollbackToRecordCursor(cursor)
+}
+
+function setEnginePreview(request: AnalysisPreviewRequest | null) {
+  enginePreview.value = request
+  game?.setAnalysisPreview(request)
+}
+
+function exitEnginePreview() {
+  enginePreviewExitId.value++
+  setEnginePreview(null)
+}
+
+function saveEngineAnalysis(request: AnalysisSaveRequest) {
+  return game?.saveAnalysisVariation(request.actions, request.position, request.source, request.mode) ?? false
+}
+
+function completeEngineDraft(request: DraftCompletion) {
+  if (onlineStudyFollowUserId.value !== null || onlineStudySubmitPending || onlineAnalysisSaving.value) return false
+  return game?.completeDraft(request) ?? false
+}
+
+function locateEngineRecord() {
+  panelLayout.setPanelOpen('record', true)
+}
+
+function analyseRecordBranch(lineId?: number) {
+  if (recordHasPendingMoves.value || (!activeLocalStudy.value && !activeOnlineStudy.value)) return
+  const branch = game?.getAnalysisBranch(lineId)
+  if (!branch) return
+  engineBatchRequest.value = {
+    id: (engineBatchRequest.value?.id ?? 0) + 1, lineId: lineId ?? recordCurrentCursor.value.recordLineId,
+    branch, studyId: getActiveStudyWorkspaceId() ?? '',
+  }
+  panelLayout.setPanelOpen('engine', true, { width: 360, height: 0.45 })
 }
 
 function isRecordCursor(row: GameRecordRow): row is GameRecordCursor {
@@ -2736,6 +2808,7 @@ function getWindowKeybindingAction(
 }
 
 function handleWindowKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && enginePreview.value?.offset) { exitEnginePreview(); return }
   if (! loading.value && ! gameStarted.value) startAmbience()
 
   if (e.key === 'Escape') {
@@ -2995,20 +3068,12 @@ function startLocalGame(
     onFatalError: handleGameFatalError,
     onRenderHealthy: markRecoveryHealthy,
   })
-  const opponent = localEngineOpponent.value
-  if (opponent) {
-    const localGame = game
-    engineMatchSession = new EngineMatchSession(new KairosProvider(), opponent,
-      snapshot => { engineMatchSnapshot.value = snapshot },
-      (action, position) => game === localGame && localGame.playEngineAction(action, position),
-      () => localGame.cancelEngineAction(),
-    )
-  }
+  attachEngineOpponent(game)
   gameStarted.value = true
   syncGameInputState()
   game.start()
   syncGameViewportInsets()
-  if (opponent) panelLayout.setPanelOpen('engine', true, { width: 280, height: 0.24 })
+  if (localEngineOpponent.value) panelLayout.setPanelOpen('engine', true, { width: 280, height: 0.24 })
 }
 
 function startStudyGame(
@@ -4337,6 +4402,10 @@ watch([exportFormat, exportMode], () => {
         v-if="gameStarted"
         class="game-status-stack"
       >
+        <div v-if="enginePreview?.offset" class="engine-preview-notice" role="status">
+          <span>{{ t('engine.previewStep', { index: enginePreview.offset, total: enginePreview.actions.length }) }}</span>
+          <GameButton shape="circle" size="tiny" :title="t('engine.exitPreview')" :aria-label="t('engine.exitPreview')" @click="exitEnginePreview"><GameIcon name="x" /></GameButton>
+        </div>
         <div
           v-if="onlineStatusText"
           class="online-status"
@@ -4443,18 +4512,25 @@ watch([exportFormat, exportMode], () => {
               :opponent="localEngineOpponent" :snapshot="engineMatchSnapshot"
               @toggle="setEngineOpponentPaused(!localEngineOpponent.paused)"
               @retry="setEngineOpponentPaused(false)"
+              @upgrade="upgradeEngineOpponent"
               @takeover="takeOverEngineOpponent"
               @min-height-change="updatePanelMinHeight('engine', $event)"
             />
             <EnginePanel
               v-else-if="group.activePanelId === 'engine' && (activeLocalStudy || activeOnlineStudy)"
-              :game="game"
               :position="enginePosition"
               :branch="engineBranch"
+              :batch-request="engineBatchRequest?.studyId === getActiveStudyWorkspaceId() ? engineBatchRequest : null"
+              :preview-exit-id="enginePreviewExitId"
+              :save-analysis="saveEngineAnalysis"
+              :complete-draft="completeEngineDraft"
+              :can-complete-draft="canCompleteDraft"
               :study-id="getActiveStudyWorkspaceId() ?? ''"
               :save-disabled-reason="engineSaveDisabledReason"
               :following="onlineStudyFollowUserId !== null"
               @focus-position="focusEnginePosition"
+              @preview="setEnginePreview"
+              @locate-record="locateEngineRecord"
               @min-height-change="updatePanelMinHeight('engine', $event)"
             />
             <RecordPanel
@@ -4470,6 +4546,8 @@ watch([exportFormat, exportMode], () => {
               :focused-move="recordFocusedMove"
               :presence-cursors="recordPresenceCursors"
               :custom-glyph-templates="customRecordGlyphTemplates"
+              :can-analyse="Boolean(activeLocalStudy || activeOnlineStudy)"
+              @analyse-branch="analyseRecordBranch"
               @toolbar-button-click="clickToolbarButton"
               @focus-segment="focusRecordSegment"
               @focus-presence-member="focusOnlineStudyMember"
@@ -5282,6 +5360,8 @@ canvas {
   user-select: none;
 }
 
+.engine-preview-notice { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; padding: 6px 10px; background: var(--button-fill-color); color: var(--button-text-color); border: 2px solid var(--button-border-color); border-radius: 4px; font-size: 16px; pointer-events: auto; }
+
 .game-status,
 .online-status {
   color: var(--game-status-color);
@@ -5303,6 +5383,23 @@ canvas {
 
 .game-status--ended {
   max-width: min(720px, calc(100vw - var(--button-top) * 2));
+}
+
+@media (max-width: 600px) {
+  .toolbar-primary {
+    max-width: calc(100% - var(--button-top) * 2);
+    gap: 8px;
+  }
+  .toolbar-primary .game-button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 6px;
+    font-size: 18px;
+    white-space: normal;
+  }
+  .game-status-stack { bottom: calc(var(--button-top) + var(--button-height) + 12px); }
+  .game-status { font-size: 18px; }
+  .online-status { font-size: 14px; }
 }
 
 .menu-backdrop {

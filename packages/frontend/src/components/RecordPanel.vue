@@ -77,6 +77,7 @@ const props = defineProps<{
   focusedMove: RecordFocusedMove | null
   presenceCursors: RecordPresenceCursor[]
   customGlyphTemplates: CustomRecordGlyphTemplate[]
+  canAnalyse?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -99,6 +100,7 @@ const emit = defineEmits<{
   }]
   updateCustomGlyphTemplates: [templates: CustomRecordGlyphTemplate[]]
   uiSound: []
+  analyseBranch: [recordLineId?: number]
 }>()
 
 const { t } = useI18n({ useScope: 'global' })
@@ -1143,6 +1145,11 @@ onBeforeUnmount(() => {
     <div class="record-toolbar-row">
       <div class="record-header-actions">
         <GameButton
+          v-if="canAnalyse" size="small" shape="circle"
+          :title="t('engine.analyseBranch')" :aria-label="t('engine.analyseBranch')"
+          :disabled="hasPendingMoves" @click="emit('analyseBranch')"
+        ><GameIcon name="engine" /></GameButton>
+        <GameButton
           v-for="button in actionButtons"
           :key="button.id"
           size="small"
@@ -1196,6 +1203,7 @@ onBeforeUnmount(() => {
         :nodes="recordNodes"
         :active-branch-line-id="activeBranchLineId"
         :collapsed-branch-line-ids="collapsedBranchLineIds"
+        :can-analyse="canAnalyse && !hasPendingMoves"
         class="record-table"
         :class="{
           'record-table--pending-submit-append': pendingSubmitTransitionKind === 'append',
@@ -1208,6 +1216,7 @@ onBeforeUnmount(() => {
         @before-leave="setRecordNodeTransitionHeight"
         @toggle-branch-menu="toggleBranchMenu"
         @toggle-branch-collapsed="toggleBranchCollapsed"
+        @analyse-branch="emit('analyseBranch', $event)"
       >
         <template #row="{ row }">
         <div

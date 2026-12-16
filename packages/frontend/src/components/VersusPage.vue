@@ -83,6 +83,8 @@ const localOpponentType = ref<'human' | 'engine'>('human')
 const localHumanColor = ref<'white' | 'black' | 'random'>('white')
 const localEngineSkill = ref(4)
 const localEngineSeconds = ref(2)
+const localEngineTimeMode = ref<'automatic' | 'fixed'>('automatic')
+const localEngineBook = ref(true)
 const localEngineError = ref('')
 const onlineCreateSource = ref<VersusSourceKind>('empty')
 const onlineCreateImportText = ref('')
@@ -179,7 +181,8 @@ function createLocalGameFromPanel(source: VersusImportedSource | null) {
       const humanPlayer = localHumanColor.value === 'random'
         ? (Math.random() < 0.5 ? Player.W : Player.B)
         : localHumanColor.value === 'white' ? Player.W : Player.B
-      opponent = createEngineOpponent(humanPlayer === Player.W ? Player.B : Player.W, localEngineSkill.value, localEngineSeconds.value * 1_000)
+      opponent = createEngineOpponent(humanPlayer === Player.W ? Player.B : Player.W, localEngineSkill.value,
+        localEngineTimeMode.value === 'fixed' ? localEngineSeconds.value * 1_000 : undefined, localEngineBook.value)
       assertKairosPosition(GameState.create(source?.actions ?? [], [], source?.initialMultiverse))
     }
     catch (error) {
@@ -418,6 +421,7 @@ function removeManagedLocalGame() {
         <LocalOpponentSettings
           v-model:type="localOpponentType" v-model:color="localHumanColor"
           v-model:skill-level="localEngineSkill" v-model:seconds="localEngineSeconds"
+          v-model:time-mode="localEngineTimeMode" v-model:book="localEngineBook"
           :error="localEngineError"
         />
       </template>

@@ -2,6 +2,8 @@ import { Action, Board, STANDARD_BOARD_SIZE, Player, Players as CorePlayers, Coo
 import * as FiveDPGN from '@5dcol/core/fiveDPGN'
 import { formatPosition } from '@5dcol/core/fiveDUCI'
 import { getAnalysisBranch, type AnalysisBranch } from '@/analysis/branch'
+import { resolveAnalysisPreview, type AnalysisPreviewRequest } from '@/analysis/preview'
+import { validateCompletion, type DraftCompletion } from '@/analysis/draft'
 import type { StudyAnalysisSaveRequest, StudyCommand, StudyDocument, StudyPatch, StudyPosition } from '@5dcol/shared/protocol'
 import { Disposable, Effect, Empty } from '@/utils'
 import { Color4, CubicBezier, Mat3, Rect, Scalar, Vec2, type Camera } from '@engine/basic'
@@ -295,6 +297,7 @@ interface BoardActivationAnimation {
   startedAt: number
 }
 interface BoardRenderOptions {
+  preview?: boolean
   activeProgress?: number
   temporaryProgress?: number
   temporaryPreset?: ButtonColorPreset
@@ -454,11 +457,17 @@ export class Game extends Disposable(Empty) {
   private renderHealthyReported = false
   private resizeDirty = false
   private gameDisposed = false
-  private analysisPreview: { action: Action, multiverse: Multiverse, player: Player } | null = null
+  private analysisPreview: (NonNullable<ReturnType<typeof resolveAnalysisPreview>> & { base: Multiverse }) | null = null
+  private analysisPreviewCamera: Camera | null = null
   private canvasCursor = ''
 
-  private syncLayoutMultiverse(multiverse: Multiverse = this.multiverse) {
+  private syncLayoutMultiverse(multiverse: Multiverse = this.getDisplayMultiverse()) {
     this.layout.setMultiverse(multiverse)
+  }
+
+  private getDisplayMultiverse(): Multiverse {
+    if (this.analysisPreview?.base !== this.multiverse) return this.multiverse
+    return this.analysisPreview.state.multiverse
   }
 
   private getKeybindings(): GameKeybindingSettings {
@@ -581,7 +590,7 @@ export class Game extends Disposable(Empty) {
   }
 
   public getAnalysisState(): CoreGameState | null {
-    if (this.gameDisposed) return null
+    if (this.gameDisposed || this.pendingMoves.some(item => item.isPass)) return null
     return {
       initialMultiverse: this.initialMultiverse,
       actions: this.actions.slice(0, this.actionIndex),
@@ -593,9 +602,10 @@ export class Game extends Disposable(Empty) {
     }
   }
 
-  public getAnalysisBranch(): AnalysisBranch | null {
+  public getAnalysisBranch(lineId?: number): AnalysisBranch | null {
     return this.gameDisposed || this.recordRecoveryMode || this.ctx.toolbarMode !== 'study'
-      ? null : getAnalysisBranch(this.recordDocument, this.initialMultiverse)
+      || (lineId !== undefined && !this.recordDocument.getLine(lineId))
+      ? null : getAnalysisBranch(this.recordDocument, this.initialMultiverse, lineId)
   }
 
   public canEnginePlay(): boolean {
@@ -631,10 +641,68 @@ export class Game extends Disposable(Empty) {
     this.syncToolbarButtons()
   }
 
-  public setAnalysisPreview(action: Action | null) {
-    this.analysisPreview = action && this.pendingMoves.length === 0
-      ? { action, multiverse: this.multiverse, player: this.player }
-      : null
+  public setAnalysisPreview(request: AnalysisPreviewRequest | null) {
+    const base = this.getAnalysisState()
+    let preview: ReturnType<typeof resolveAnalysisPreview> = null
+    try { preview = base && request ? resolveAnalysisPreview(base, request) : null }
+    catch { /* A stale candidate must never change the document or the displayed position. */ }
+    if (!preview || preview.offset === 0) {
+      if (this.analysisPreviewCamera && this.analysisPreview?.base === this.multiverse) {
+        this.setViewportImmediate(this.analysisPreviewCamera, { cancelMotion: true })
+      }
+      this.analysisPreviewCamera = null
+    }
+    else {
+      this.analysisPreviewCamera ??= { ...this.renderer.getCamera() }
+    }
+    this.analysisPreview = preview ? { ...preview, base: this.multiverse } : null
+    if (preview?.offset) {
+      this.selectedPiece = null
+      this.clearHoverState()
+      this.focusNewBoards(this.multiverse, preview.state.multiverse)
+    }
+    this.syncToolbarButtons()
+  }
+
+  private focusNewBoards(before: Multiverse, after: Multiverse) {
+    this.syncLayoutMultiverse(after)
+    // Replaying the draft recreates its boards, so object identity is not a change signal.
+    const rects = [...Multiverse.getLineEntries(after)].flatMap(([l, line]) => {
+      const m = line ? Line.getLatestBoardIndex(line) : null
+      return m !== null && !Multiverse.getLine(before, l)?.boards[m] ? [this.layout.getBoardRect(l, m)] : []
+    })
+    if (rects.length) this.focusRects(rects, Sizes.BoardGap / 2)
+  }
+
+  public canCompleteDraft() {
+    return this.ctx.toolbarMode === 'study' && !this.recordRecoveryMode && !this.gameEndTrial
+      && this.pendingMoves.length > 0 && !this.pendingMoves.some(item => item.isPass) && !this.canSubmitMoves()
+  }
+
+  public completeDraft(request: DraftCompletion): boolean {
+    const state = this.getAnalysisState()
+    if (!state || !this.canCompleteDraft() || this.gameInputDisabled || this.submitRequestedDuringMoveAnimation) return false
+    // Prepare the entire turn before changing any live board or undo entry.
+    let prepared: ReturnType<Game['createPendingMoves']>
+    try {
+      if (!validateCompletion(state, request)) return false
+      prepared = this.createPendingMoves(structuredClone(request.action.moves))
+    }
+    catch { return false }
+    this.setAnalysisPreview(null)
+    this.clearMoveAnimation()
+    this.boardActivationAnimation = null
+    this.pendingMoves = prepared.pendingMoves
+    this.pendingMove = this.pendingMoves.at(-1) ?? null
+    this.multiverse = prepared.multiverse
+    this.focusNewBoards(state.multiverse, this.multiverse)
+    this.clearPendingMoveRedoStack()
+    this.deselectPiece()
+    this.syncCheckState()
+    this.syncToolbarButtons()
+    this.persistGameState()
+    this.playUISound()
+    return true
   }
 
   public saveAnalysisVariation(
@@ -1208,6 +1276,7 @@ export class Game extends Disposable(Empty) {
   }
 
   private canControlTurn(): boolean {
+    if (this.analysisPreview?.offset && this.analysisPreview.base === this.multiverse) return false
     if (this.isExternallyFinished()) return true
 
     return this.ctx.getPlayerController?.(this.player) !== 'engine'
@@ -1406,11 +1475,12 @@ export class Game extends Disposable(Empty) {
       return
     }
     if (! this.pointer.dragExceeded) {
-      if (this.pointer.clickButton === 2) this.handleRecordMarkerClick(screen)
+      if (this.analysisPreview?.offset && this.analysisPreview.base === this.multiverse) { /* Read-only PV preview. */ }
+      else if (this.pointer.clickButton === 2) this.handleRecordMarkerClick(screen)
       else if (this.pointer.clickRecordFocus) this.handleBoardRecordFocusClick(screen)
       else this.handleBoardClick(screen)
     }
-    else if (this.pointer.clickButton === 2) {
+    else if (this.pointer.clickButton === 2 && !this.analysisPreview?.offset) {
       this.handleRecordMarkerDrag(screen)
     }
     this.finishPointerGesture()
@@ -1657,7 +1727,7 @@ export class Game extends Disposable(Empty) {
     }
 
     const viewport = options.viewport === undefined
-      ? this.layout.getValidViewportRect(this.multiverse)
+      ? this.layout.getValidViewportRect(this.getDisplayMultiverse())
       : options.viewport
     const targetCenter = camera.center ?? this.renderer.getCamera().center
     this.renderer.setCamera({
@@ -2231,7 +2301,7 @@ export class Game extends Disposable(Empty) {
   }
 
   private updateInteraction() {
-    if (this.isMoveAnimating()) {
+    if (this.isMoveAnimating() || (this.analysisPreview?.offset && this.analysisPreview.base === this.multiverse)) {
       this.hoverSquare = null
       this.hoverPiece = null
       this.hoverCheckWarning = null
@@ -2414,7 +2484,7 @@ export class Game extends Disposable(Empty) {
       headerTextSignature,
       currentCursor: this.getCurrentRecordCursorTarget(),
       currentActionIndex: this.actionIndex,
-      hasPendingMoves: this.pendingMoves.length > 0,
+      pendingCount: this.pendingMoves.length,
     })
     if (signature === this.recordSignature) return
 
@@ -2512,6 +2582,7 @@ export class Game extends Disposable(Empty) {
   }
 
   private handleBoardClick(screen: Vec2) {
+    if (this.analysisPreview?.offset && this.analysisPreview.base === this.multiverse) return
     if (this.isMoveAnimating()) return
     if (this.gameInputDisabled) return
     if (this.canControlTurn()) {
@@ -3964,7 +4035,7 @@ export class Game extends Disposable(Empty) {
 
   private getCameraMotionViewport(motion: CameraMotion, scale = motion.targetScale): Rect | null {
     return motion.viewport === undefined
-      ? this.layout.getValidViewportRect(this.multiverse, [], scale)
+      ? this.layout.getValidViewportRect(this.getDisplayMultiverse(), [], scale)
       : motion.viewport
   }
 
@@ -3972,7 +4043,7 @@ export class Game extends Disposable(Empty) {
     if (this.cameraMotion) return
     if (this.pointer.dragLastScreen) return
 
-    const validViewport = this.layout.getValidViewportRect(this.multiverse)
+    const validViewport = this.layout.getValidViewportRect(this.getDisplayMultiverse())
     if (! validViewport) return
 
     const camera = this.renderer.getCamera()
@@ -4006,7 +4077,7 @@ export class Game extends Disposable(Empty) {
   }
 
   private clampCameraCenterToValidViewportIfAvailable(center: Vec2): Vec2 {
-    const validViewport = this.layout.getValidViewportRect(this.multiverse)
+    const validViewport = this.layout.getValidViewportRect(this.getDisplayMultiverse())
     if (! validViewport) return center
     return this.layout.clampCameraCenterToViewport(center, validViewport)
   }
@@ -4023,6 +4094,15 @@ export class Game extends Disposable(Empty) {
 
   private renderMultiverse() {
     this.syncLayoutMultiverse()
+    const preview = this.analysisPreview
+    if (preview?.offset && preview.base === this.multiverse) {
+      const multiverse = preview.state.multiverse
+      this.timelineTilesPainter.render(multiverse, { endedProgress: 0 })
+      this.presentPainter.render({ multiverse, multiverseCommitted: multiverse, player: preview.state.player })
+      this.renderMultiverseStatic(multiverse, true)
+      this.renderAnalysisPreview()
+      return
+    }
     this.timelineTilesPainter.render(this.multiverse, {
       endedProgress: this.getGameEndBackgroundProgress(),
       endedStatus: this.gameEndBackgroundStatus,
@@ -4098,7 +4178,7 @@ export class Game extends Disposable(Empty) {
     return value
   }
 
-  private renderMultiverseStatic(multiverse: Multiverse) {
+  private renderMultiverseStatic(multiverse: Multiverse, preview = false) {
     for (const [l, line] of Multiverse.getLineEntries(multiverse)) {
       if (! line) continue
       this.linePainter.render(line, l, 1, multiverse)
@@ -4107,6 +4187,7 @@ export class Game extends Disposable(Empty) {
         if (! board) continue
         this.renderBoard(board, l, m, this.isTerminalBoard(line, m), this.isTemporaryBoard(l, m), {
           temporaryPreset: this.getTemporaryBoardPreset(l, m),
+          ...(preview ? { preview: true, activeProgress: this.isTerminalBoard(line, m) ? 1 : 0 } : {}),
         })
       }
     }
@@ -4574,7 +4655,7 @@ export class Game extends Disposable(Empty) {
     const temporaryProgress = options.temporaryProgress ?? (isTemporary ? 1 : 0)
     const temporaryPreset = options.temporaryPreset ?? ButtonColors.Yellow
     const alpha = options.alpha ?? 1
-    const pendingCheckPreset = this.isPendingCheckBoard(l, m) ? ButtonColors.Red : null
+    const pendingCheckPreset = !options.preview && this.isPendingCheckBoard(l, m) ? ButtonColors.Red : null
     const borderColorBase = pendingCheckPreset?.border
       ?? Color4.mix(baseBorderColor, temporaryPreset.border, temporaryProgress)
     const activeBorderFillBase = pendingCheckPreset?.fill
@@ -4602,7 +4683,7 @@ export class Game extends Disposable(Empty) {
       size: outerBorderSize,
       radius: outerBorderRadius,
     }
-    const squareMarkers = this.getVisibleSquareMarkersForBoard(l, m)
+    const squareMarkers = options.preview ? new Map<string, RecordSquareMarkerAnnotation[]>() : this.getVisibleSquareMarkersForBoard(l, m)
 
     const layers = getBoardRenderLayers(options.animatedLayer === true)
 
@@ -4641,7 +4722,7 @@ export class Game extends Disposable(Empty) {
       const pos = this.getSquarePos(x0, y0, coord, metrics)
       const isWhiteSquare = (x + y) % 2 === 0
       const moveHighlightColor = this.getMoveFormationHighlightColor(board, coord, isWhiteSquare)
-      const baseColor = this.isHighlightedBoardSquare(l, m, coord)
+      const baseColor = !options.preview && this.isHighlightedBoardSquare(l, m, coord)
         ? (isWhiteSquare ? Colors.BoardHighlightWhite : Colors.BoardHighlightBlack)
         : moveHighlightColor
           ? moveHighlightColor
@@ -4666,14 +4747,14 @@ export class Game extends Disposable(Empty) {
 
       const piece = Board.getPiece(coord, board)
       if (piece !== Piece.E) this.renderPiece(piece, pos, layers.piece, alpha, metrics.squareSizeVec)
-      this.renderSquareGlyphBadge(this.getMoveFormationGlyphs(board, coord), pos, alpha, metrics.squareSize)
-      if (this.shouldRenderPieceGhost(l, m, coord)) this.renderPieceGhost(this.selectedPiece!.piece, pos, metrics.squareSizeVec)
+      if (!options.preview) this.renderSquareGlyphBadge(this.getMoveFormationGlyphs(board, coord), pos, alpha, metrics.squareSize)
+      if (!options.preview && this.shouldRenderPieceGhost(l, m, coord)) this.renderPieceGhost(this.selectedPiece!.piece, pos, metrics.squareSizeVec)
     }
 
     this.renderSpacelikeLabels(board, x0, y0, layers.board, alpha, metrics)
-    this.renderBoardFocusMask(l, m, [x0, y0], alpha, metrics)
+    if (!options.preview) this.renderBoardFocusMask(l, m, [x0, y0], alpha, metrics)
     this.renderMoveFormationArrow(board, alpha)
-    this.renderCheckBadge(l, m, [x0, y0], alpha, metrics.contentSize)
+    if (!options.preview) this.renderCheckBadge(l, m, [x0, y0], alpha, metrics.contentSize)
   }
 
   private renderSpacelikeLabels(board: Board, x0: number, y0: number, layer: RenderLayer, alpha: number, metrics: BoardRenderMetrics) {
@@ -5171,7 +5252,7 @@ export class Game extends Disposable(Empty) {
   private renderAnalysisPreview() {
     const preview = this.analysisPreview
     if (! preview) return
-    if (preview.multiverse !== this.multiverse || this.pendingMoves.length > 0) {
+    if (preview.base !== this.multiverse) {
       this.analysisPreview = null
       return
     }
