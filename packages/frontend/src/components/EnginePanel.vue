@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { z } from 'zod'
 import { Player, type GameState } from '@5dcol/core'
@@ -7,7 +7,8 @@ import type { StudyPosition } from '@5dcol/shared/protocol'
 import { AnalysisSession } from '@/analysis/session'
 import { BatchAnalysisSession, defaultBatchRange, isValidBatchRange, MAX_BATCH_POSITIONS, MAX_BATCH_SEARCH_MS, type BatchSnapshot } from '@/analysis/batch'
 import type { AnalysisBranch } from '@/analysis/branch'
-import type { AnalysisPreviewRequest, AnalysisSaveRequest } from '@/analysis/preview'
+import { candidateId, changedLine, reconcileCandidates, type CandidateRow } from '@/analysis/candidates'
+import { previewColors, type AnalysisPreviewRequest, type AnalysisSaveRequest } from '@/analysis/preview'
 import type { DraftCompletion } from '@/analysis/draft'
 import { scoreText as formatScore } from '@/analysis/score'
 import { KairosProvider } from '@/analysis/kairos/provider'
@@ -16,6 +17,7 @@ import type { AnalysisSnapshot, EngineCandidate, EngineOptions, EngineScore, Ope
 import { useStorageRef } from '@/composables/storage'
 import GameButton from './GameButton.vue'
 import GameIcon from './GameIcon.vue'
+import GameToggle from './GameToggle.vue'
 import GamePanel from './GamePanel.vue'
 import EngineEvaluationCurve from './EngineEvaluationCurve.vue'
 
@@ -25,6 +27,7 @@ const props = withDefaults(defineProps<{
   branch?: AnalysisBranch | null
   batchRequest?: { id: number, branch: AnalysisBranch } | null
   previewExitId?: number
+  navigation?: { direction: number, candidate: boolean }
   saveAnalysis: (request: AnalysisSaveRequest) => boolean | Promise<boolean>
   completeDraft: (request: DraftCompletion) => boolean
   canCompleteDraft: boolean
@@ -50,9 +53,11 @@ const batchOpen = ref(false)
 const range = ref({ from: 0, to: 0 })
 const batchTarget = shallowRef<AnalysisBranch | null>(null)
 const batchSnapshot = shallowRef<BatchSnapshot>({ phase: 'idle', points: [], completed: 0, cached: 0, error: null })
-const expandedRanks = ref(new Set<number>())
 type BookMove = OpeningInfo['moves'][number]
-const browsing = shallowRef<{ candidate: EngineCandidate, offset: number } | { bookMove: BookMove, offset: number } | null>(null)
+type BrowseTarget = ({ candidate: EngineCandidate } | { bookMove: BookMove }) & {
+  offset: number, color?: number, focus?: AnalysisPreviewRequest['focus']
+}
+const browsing = shallowRef<BrowseTarget | null>(null)
 const opening = computed(() => snapshot.value.progress.opening)
 const viewedLine = computed(() => browsing.value && 'candidate' in browsing.value ? browsing.value.candidate : null)
 const viewedBookMove = computed(() => browsing.value && 'bookMove' in browsing.value ? browsing.value.bookMove : null)
@@ -61,10 +66,15 @@ const optionsSchema = z.object({
   mode: z.enum(['depth', 'time']).catch('depth'),
   depth: z.number().int().min(1).max(64).catch(10),
   multiPV: z.number().int().min(1).max(3).catch(1),
-  previewRank: z.number().int().min(1).max(3).nullable().catch(null),
+  expand: z.boolean().catch(false),
+  arrows: z.array(z.number().int().min(1).max(3)).catch([1, 2, 3]),
 })
-const options = useStorageRef('5dcol.engineAnalysisOptions', { movetime: 2_000, mode: 'depth' as 'depth' | 'time', depth: 10, multiPV: 1, previewRank: null as number | null }, {
-  deep: true, parse: raw => optionsSchema.parse(JSON.parse(raw)),
+const options = useStorageRef('5dcol.engineAnalysisOptions', optionsSchema.parse({}), {
+  deep: true, parse: raw => {
+    const old = JSON.parse(raw)
+    if (old && typeof old === 'object' && 'previewRank' in old && !old.arrows) old.arrows = old.previewRank ? [old.previewRank] : []
+    return optionsSchema.parse(old)
+  },
 })
 const seconds = computed({
   get: () => options.value.movetime / 1_000,
@@ -99,20 +109,78 @@ const progressText = computed(() => {
     stats.nps === undefined ? '' : `${new Intl.NumberFormat(undefined, { notation: 'compact' }).format(stats.nps)} n/s`,
   ].filter(Boolean).join(' · ')
 })
-const previewCandidate = computed(() => {
-  if (!props.position || !snapshot.value.positionKey || (draft.value && !showDraft.value)) return null
-  if (browsing.value) return viewedLine.value
-  if (options.value.previewRank === null) return null
-  return snapshot.value.candidates.find(candidate => candidate.rank === options.value.previewRank)
-    ?? snapshot.value.candidates[0] ?? null
+const rows = shallowRef<CandidateRow[]>([])
+const expanded = ref(new Set<string>())
+const collapsed = ref(new Set<string>())
+const retainedArrows = ref(new Set<string>())
+const hovered = ref('')
+const results = ref<HTMLElement>()
+const viewedId = computed(() => viewedLine.value ? candidateId(viewedLine.value) : '')
+const pinned = computed(() => new Set([...expanded.value, viewedId.value]))
+watch([() => snapshot.value.candidates, pinned], ([incoming, keep]) => {
+  rows.value = reconcileCandidates(rows.value, incoming, keep)
+  if (!rows.value.some(row => row.id === hovered.value)) hovered.value = ''
+}, { immediate: true })
+const displayedRows = computed(() => rows.value.map(row => {
+  const frozen = row.id === viewedId.value ? viewedLine.value : null
+  return {
+    ...row,
+    candidate: frozen ?? row.candidate,
+    update: frozen && changedLine(frozen, row.candidate) ? row.candidate : null,
+    open: expanded.value.has(row.id) || (options.value.expand && !collapsed.value.has(row.id)),
+  }
+}))
+const previewRanks = computed(() => Array.from({ length: options.value.multiPV }, (_, i) => i + 1))
+const allEnabled = computed(() => previewRanks.value.every(rank => options.value.arrows.includes(rank)))
+const anyEnabled = computed(() => previewRanks.value.some(rank => options.value.arrows.includes(rank)))
+function arrowEnabled(row: CandidateRow) {
+  return row.retained ? retainedArrows.value.has(row.id) : options.value.arrows.includes(row.candidate.rank)
+}
+function toggleAll() {
+  options.value.arrows = allEnabled.value ? [] : previewRanks.value
+  retainedArrows.value.clear()
+}
+function toggleArrow(row: CandidateRow) {
+  if (row.retained) {
+    if (arrowEnabled(row)) retainedArrows.value.delete(row.id)
+    else retainedArrows.value.add(row.id)
+  } else {
+    const rank = row.candidate.rank
+    options.value.arrows = arrowEnabled(row) ? options.value.arrows.filter(r => r !== rank) : [...options.value.arrows, rank]
+  }
+}
+// Live depth/score updates must not reapply the frozen line or reset its camera.
+const previewPosition = computed(() => snapshot.value.positionKey)
+const previewRequest = computed<AnalysisPreviewRequest | null>(() => {
+  const position = previewPosition.value
+  if (!props.position || !position || (draft.value && !showDraft.value)) return null
+  if (browsing.value) {
+    const { offset } = browsing.value
+    const actions = 'candidate' in browsing.value ? browsing.value.candidate.actions : [browsing.value.bookMove.action]
+    return { position, draft: draft.value, actions, offset, browsing: true, focus: browsing.value.focus, color: browsing.value.color }
+  }
+  const comparison = rows.value.filter(row => arrowEnabled(row) || row.id === hovered.value)
+    .map(row => ({
+      action: row.candidate.actions[0], color: row.color,
+      opacity: hovered.value ? row.id === hovered.value ? 0.98 : 0.3 : 0.76,
+    })).sort((a, b) => a.opacity - b.opacity)
+  if (!comparison.length) return null
+  return { position, draft: draft.value, actions: [comparison[0].action], offset: 0, comparison }
 })
-const displayedCandidates = computed(() => snapshot.value.candidates.map(candidate => (
-  viewedLine.value?.rank === candidate.rank ? viewedLine.value : candidate
-)))
+watch(previewRequest, value => emit('preview', value), { immediate: true })
+watch(settingsOpen, async open => {
+  if (open) { await nextTick(); results.value?.scrollTo({ top: 0 }) }
+})
+watch(() => options.value.expand, () => { expanded.value.clear(); collapsed.value.clear() })
 
 watch(() => [props.position, props.studyId] as const, ([state, id]) => {
   if (session.setPosition(state, id, !props.following)) {
     browsing.value = null
+    rows.value = []
+    expanded.value.clear()
+    collapsed.value.clear()
+    retainedArrows.value.clear()
+    hovered.value = ''
     if (props.following) running.value = false
   }
   if (state?.pendingMoves.length || props.following) batch.stop()
@@ -121,13 +189,9 @@ watch(() => props.following, following => {
   if (following) { session.stop(); running.value = false; batch.stop() }
 })
 watch(searchOptions, value => {
-  if (viewedBookMove.value || (viewedLine.value && viewedLine.value.rank > value.multiPV)) browsing.value = null
+  if (viewedBookMove.value) browsing.value = null
   session.setOptions(value)
 }, { immediate: true, flush: 'sync' })
-watch([previewCandidate, viewedBookMove, () => browsing.value?.offset ?? 0, () => snapshot.value.positionKey], ([candidate, bookMove, offset, position]) => {
-  const actions = bookMove ? [bookMove.action] : candidate?.actions
-  emit('preview', actions && position ? { position, actions, offset, draft: draft.value } : null)
-}, { immediate: true })
 watch(() => snapshot.value.positionKey, () => { saveError.value = '' })
 watch(() => props.batchRequest, request => {
   if (!request) { batchTarget.value = null; return }
@@ -143,8 +207,7 @@ watch(branch, value => { range.value = defaultBatchRange(value?.actions.length ?
 watch([batchOpen, branch, () => range.value.from, () => range.value.to, () => options.value.movetime, () => options.value.multiPV], () => {
   batch.setBranch(batchOpen.value ? branch.value : null, range.value, { movetime: options.value.movetime, multiPV: options.value.multiPV })
 }, { immediate: true })
-watch([batchOpen, settingsOpen], () => emit('minHeightChange', batchOpen.value ? 440 : settingsOpen.value ? 360 : 240))
-onMounted(() => emit('minHeightChange', 240))
+onMounted(() => emit('minHeightChange', 158))
 onBeforeUnmount(() => { session.dispose(); batch.dispose(); emit('preview', null) })
 
 function toggle() {
@@ -193,27 +256,48 @@ function selectBatchPoint(index: number) {
   if (position && !props.position?.pendingMoves.length) emit('focusPosition', position)
 }
 
-function preview(candidate: EngineCandidate) {
-  const wasPreviewing = previewCandidate.value?.rank === candidate.rank
-  browsing.value = null
-  options.value.previewRank = wasPreviewing ? null : candidate.rank
+function browse(candidate: EngineCandidate, offset: number, focus?: AnalysisPreviewRequest['focus']) {
+  const id = candidateId(candidate)
+  const color = rows.value.find(row => row.id === id)?.color
+  browsing.value = { candidate, offset, color, focus }
 }
-
-function browse(candidate: EngineCandidate, offset: number) { browsing.value = { candidate, offset } }
+function focusMove(candidate: EngineCandidate, index: number, moveIndex: number, source: boolean) {
+  const id = candidateId(candidate)
+  if (!options.value.expand || collapsed.value.has(id)) expanded.value.add(id)
+  const skip = index === 0 ? draft.value?.length ?? 0 : 0
+  browse(candidate, source ? index : index + 1, { source, moveIndex: moveIndex + skip })
+}
 function exitPreview() {
-  if (!browsing.value) options.value.previewRank = null
   browsing.value = null
 }
 function stepPreview(direction: number) {
   if (!browsing.value) return
-  browsing.value = { ...browsing.value, offset: Math.min(viewedLine.value?.actions.length ?? 1, Math.max(0, browsing.value.offset + direction)) }
+  const offset = Math.min(viewedLine.value?.actions.length ?? 1, Math.max(0, browsing.value.offset + direction))
+  if (offset !== browsing.value.offset) browsing.value = { ...browsing.value, offset, focus: undefined }
 }
-function toggleExpanded(rank: number) {
-  const ranks = new Set(expandedRanks.value)
-  if (ranks.has(rank)) ranks.delete(rank)
-  else ranks.add(rank)
-  expandedRanks.value = ranks
+function switchCandidate(direction: number) {
+  if (!viewedId.value || !browsing.value) return
+  const row = rows.value[rows.value.findIndex(item => item.id === viewedId.value) + direction]
+  if (row) browse(row.candidate, Math.min(browsing.value.offset, row.candidate.actions.length))
 }
+function toggleExpanded(row: CandidateRow & { open: boolean }) {
+  if (row.open) {
+    expanded.value.delete(row.id)
+    collapsed.value.add(row.id)
+  } else {
+    expanded.value.add(row.id)
+    collapsed.value.delete(row.id)
+  }
+}
+watch(() => props.navigation, command => {
+  if (command?.candidate) switchCandidate(command.direction)
+  else if (command) stepPreview(command.direction)
+})
+watch([browsing, () => expanded.value.has(viewedId.value), () => collapsed.value.has(viewedId.value)], async () => {
+  await nextTick()
+  const target = results.value?.querySelector<HTMLElement>('.engine-cursor--current, .engine-compact .engine-pv-action--current')
+  target?.scrollIntoView({ block: 'nearest', inline: 'center' })
+})
 
 async function save(candidate: EngineCandidate, mode: 'line' | 'next') {
   if (saving.value || props.saveDisabledReason) return
@@ -235,7 +319,7 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
 </script>
 
 <template>
-  <GamePanel class="engine-panel" @keydown.stop @keydown.esc="exitPreview">
+  <GamePanel class="engine-panel" @keydown.esc.stop="exitPreview" @keydown.enter.stop @keydown.space.stop>
     <div class="engine-toolbar">
       <GameButton v-if="showDraft" shape="pill" size="tiny" class="engine-run"
         :title="t(draftBusy ? 'engine.stop' : 'engine.start')" :aria-label="t(draftBusy ? 'engine.stop' : 'engine.start')"
@@ -250,6 +334,9 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
         <a class="engine-name" :href="sourceUrl" target="_blank" rel="noopener" :title="t('engine.license')">Kairos</a>
         <span class="engine-build">{{ KAIROS_BUILD.engine.slice(0, 7) }}</span>
       </div>
+      <GameButton shape="circle" size="tiny" :title="t('engine.allArrows')" :aria-label="t('engine.allArrows')"
+        :aria-pressed="allEnabled ? 'true' : anyEnabled ? 'mixed' : 'false'" class="engine-all" @click="toggleAll"
+      ><GameIcon name="eye" /></GameButton>
       <GameButton shape="circle" size="tiny" :title="t('engine.deeper')" :aria-label="t('engine.deeper')"
         :disabled="!position || (draft && !showDraft) || (options.mode === 'depth' && options.depth >= 64)" @click="deepen"
       ><GameIcon name="plus" /></GameButton>
@@ -261,63 +348,87 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
         {{ progressText || (draft ? t('engine.pending', { count: draft.length }) : t('engine.linesCount', { count: options.multiPV })) }}
       </div>
     </div>
-    <div class="engine-context">
-      <button type="button" class="engine-position" :disabled="!position" :title="t('engine.locate')" @click="emit('locateRecord')">
-        <GameIcon name="record" />{{ t('engine.position', { index: position?.actionIndex ?? 0 }) }}
-      </button>
-      <span class="engine-status" role="status">{{ showDraft && snapshot.phase === 'paused' ? t('engine.ready') : t(`engine.phase.${snapshot.phase}`) }}</span>
+    <div v-if="browsing" class="engine-preview-bar" role="group" :aria-label="t('engine.previewLine')">
+      <GameButton shape="circle" size="tiny" :disabled="browsing.offset === 0" :title="t('engine.previousPreview')" :aria-label="t('engine.previousPreview')" @click="stepPreview(-1)"><GameIcon name="chevron-left" /></GameButton>
+      <span>{{ t('engine.previewStep', { index: browsing.offset, total: viewedLine?.actions.length ?? 1 }) }}</span>
+      <GameButton shape="circle" size="tiny" :disabled="browsing.offset === (viewedLine?.actions.length ?? 1)" :title="t('engine.nextPreview')" :aria-label="t('engine.nextPreview')" @click="stepPreview(1)"><GameIcon name="chevron-right" /></GameButton>
+      <GameButton shape="circle" size="tiny" :title="t('engine.exitPreview')" :aria-label="t('engine.exitPreview')" @click="exitPreview"><GameIcon name="x" /></GameButton>
     </div>
-    <div class="engine-results">
-      <GameButton v-if="showDraft && !draftBusy && !snapshot.candidates.length" size="small" class="engine-find"
-        @click="searchDraft"><GameIcon name="engine" />{{ t('engine.findMoves') }}</GameButton>
+    <div ref="results" class="engine-results">
       <div v-if="settingsOpen" class="engine-settings">
         <label>{{ t('engine.limit') }} <select v-model="options.mode" class="engine-search-mode"><option value="depth">{{ t('engine.depth') }}</option><option value="time">{{ t('engine.time') }}</option></select></label>
         <label v-if="options.mode === 'depth'">{{ t('engine.depth') }} <input v-model.number="options.depth" type="number" min="1" max="64" step="1" /></label>
         <label v-else>{{ t('engine.time') }} <span><input v-model="seconds" type="number" min="0.25" max="10" step="0.25" /> s</span></label>
         <label>{{ t('engine.lines') }} <select v-model.number="options.multiPV" class="engine-lines-select"><option v-for="count in 3" :key="count" :value="count">{{ count }}</option></select></label>
+        <GameToggle v-model="options.expand" size="small">{{ t('engine.expandDefault') }}</GameToggle>
       </div>
-      <div v-if="browsing" class="engine-preview-bar" role="group" :aria-label="t('engine.previewLine')">
-        <GameButton shape="circle" size="tiny" :disabled="browsing.offset === 0" :title="t('engine.previousPreview')" :aria-label="t('engine.previousPreview')" @click="stepPreview(-1)"><GameIcon name="chevron-left" /></GameButton>
-        <span>{{ t('engine.previewStep', { index: browsing.offset, total: viewedLine?.actions.length ?? 1 }) }}</span>
-        <GameButton shape="circle" size="tiny" :disabled="browsing.offset === (viewedLine?.actions.length ?? 1)" :title="t('engine.nextPreview')" :aria-label="t('engine.nextPreview')" @click="stepPreview(1)"><GameIcon name="chevron-right" /></GameButton>
-        <GameButton shape="circle" size="tiny" :title="t('engine.exitPreview')" :aria-label="t('engine.exitPreview')" @click="exitPreview"><GameIcon name="x" /></GameButton>
+      <div class="engine-context">
+        <button type="button" class="engine-position" :disabled="!position" :title="t('engine.locate')" @click="emit('locateRecord')">
+          <GameIcon name="record" />{{ t('engine.position', { index: position?.actionIndex ?? 0 }) }}
+        </button>
+        <span class="engine-status" role="status">{{ showDraft && snapshot.phase === 'paused' ? t('engine.ready') : t(`engine.phase.${snapshot.phase}`) }}</span>
       </div>
+      <GameButton v-if="showDraft && !draftBusy && !snapshot.candidates.length" size="small" class="engine-find"
+        @click="searchDraft"><GameIcon name="engine" />{{ t('engine.findMoves') }}</GameButton>
       <div v-if="snapshot.error" class="engine-error" role="alert">
         {{ t(`engine.error.${snapshot.error.code}`) }}
         <details><summary>{{ t('engine.details') }}</summary><p>{{ snapshot.error.message }}</p></details>
       </div>
-      <article v-for="candidate in displayedCandidates" :key="candidate.rank" class="engine-candidate">
+      <article v-for="row in displayedRows" :key="row.id" class="engine-candidate"
+        :class="{ 'engine-compact': !row.open, 'engine-retained': row.retained, 'engine-hover': hovered === row.id && !browsing }"
+        :style="{ '--pv-color': 'rgb(' + previewColors[row.color].join(',') + ')' }"
+        @pointerenter="hovered = row.id" @pointerleave="hovered = ''" @pointercancel="hovered = ''">
         <div class="engine-line">
-          <strong class="engine-score" :title="t(candidate.score?.kind === 'mate' ? 'engine.mateHint' : 'engine.scoreHint')">{{ scoreText(candidate.score) }}</strong>
-          <div class="engine-moves" @keydown.left.prevent="stepPreview(-1)" @keydown.right.prevent="stepPreview(1)">
-            <button v-for="(action, index) in candidate.notation.slice(0, expandedRanks.has(candidate.rank) ? undefined : 3)" :key="index"
-              type="button" class="engine-pv-action" :class="[
-                ((position?.player ?? Player.W) + index) % 2 === Player.W ? 'engine-pv-action--white' : 'engine-pv-action--black',
-                { 'engine-pv-action--current': viewedLine === candidate && browsing?.offset === index + 1 },
-              ]"
-              :title="t('engine.previewAt', { index: index + 1 })" :disabled="!snapshot.positionKey"
-              @click="browse(candidate, index + 1)"
-            >{{ action }}</button>
-          </div>
-          <button v-if="candidate.notation.length > 1" type="button" class="engine-pv" :aria-expanded="expandedRanks.has(candidate.rank)"
-            :title="t(candidate.truncated ? 'engine.continuationLimited' : 'engine.continuation', { count: candidate.notation.length })"
-            :aria-label="t('engine.expandLine')" @click="toggleExpanded(candidate.rank)"
-          ><GameIcon :name="expandedRanks.has(candidate.rank) ? 'chevron-up' : 'chevron-down'" /></button>
+          <button type="button" class="engine-arrow" :aria-pressed="arrowEnabled(row)"
+            :title="t('engine.preview')" :aria-label="t('engine.preview')" @click="toggleArrow(row)" />
+          <strong class="engine-score" :title="scoreText(row.candidate.score)">{{ scoreText(row.candidate.score) }}</strong>
+          <template v-if="row.open">
+            <span class="engine-candidate-depth">{{ t('engine.depth') }} {{ row.candidate.depth }}</span>
+            <GameButton v-if="draft" size="tiny" class="engine-apply" :disabled="!showDraft" @click="complete(row.candidate)">
+              <GameIcon name="plus" />{{ t('engine.addMoves') }}
+            </GameButton>
+            <template v-else>
+              <GameButton v-for="mode in (['line', 'next'] as const)" :key="mode" shape="circle" size="tiny"
+                :title="saveDisabledReason || t(mode === 'line' ? 'engine.save' : 'engine.insertNext')"
+                :aria-label="t(mode === 'line' ? 'engine.save' : 'engine.insertNext')"
+                :disabled="!snapshot.positionKey || saving || Boolean(saveDisabledReason)" @click="save(row.candidate, mode)"
+              ><GameIcon :name="mode === 'line' ? 'branch' : 'jump'" /></GameButton>
+            </template>
+          </template>
+          <GameButton v-if="row.update" shape="circle" size="tiny" class="engine-refresh"
+            :title="t('engine.refresh')" :aria-label="t('engine.refresh')"
+            @click="browse(row.update, Math.min(browsing?.offset ?? 0, row.update.actions.length))"
+          ><GameIcon name="reset" /></GameButton>
+          <GameButton type="button" shape="circle" size="tiny" class="engine-pv" :aria-expanded="row.open"
+            :title="t(row.candidate.truncated ? 'engine.continuationLimited' : 'engine.continuation', { count: row.candidate.notation.length })"
+            :aria-label="t('engine.expandLine')" @click="toggleExpanded(row)"
+          ><GameIcon :name="row.open ? 'chevron-up' : 'chevron-down'" /></GameButton>
         </div>
-        <div class="engine-candidate-tools">
-          <span class="engine-candidate-depth">{{ t('engine.depth') }} {{ candidate.depth }}</span>
-          <GameButton shape="pill" size="tiny" :title="t('engine.preview')" :aria-label="t('engine.preview')"
-            :pressed="previewCandidate?.rank === candidate.rank" :disabled="!snapshot.positionKey" @click="preview(candidate)"
-          ><GameIcon name="eye" /></GameButton>
-          <GameButton v-if="draft" size="tiny" class="engine-apply" :disabled="!showDraft" @click="complete(candidate)">
-            <GameIcon name="plus" />{{ t('engine.addMoves') }}
-          </GameButton>
-          <GameButton v-if="!draft" shape="circle" size="tiny" :title="saveDisabledReason || t('engine.save')" :aria-label="t('engine.save')"
-            :disabled="!snapshot.positionKey || saving || Boolean(saveDisabledReason)" @click="save(candidate, 'line')"
-          ><GameIcon name="branch" /></GameButton>
-          <GameButton v-if="!draft" shape="circle" size="tiny" :title="saveDisabledReason || t('engine.insertNext')" :aria-label="t('engine.insertNext')"
-            :disabled="!snapshot.positionKey || saving || Boolean(saveDisabledReason)" @click="save(candidate, 'next')"
-          ><GameIcon name="jump" /></GameButton>
+        <span v-if="row.retained" class="engine-retained-label">{{ t('engine.retained') }}</span>
+        <div class="engine-moves" @keydown.left.prevent="stepPreview(-1)" @keydown.right.prevent="stepPreview(1)">
+          <template v-for="(_, index) in row.candidate.notation.length + 1" :key="index">
+            <button v-if="row.open" type="button" class="engine-cursor"
+              :class="{ 'engine-cursor--current': viewedId === row.id && browsing?.offset === index }"
+              :aria-current="viewedId === row.id && browsing?.offset === index ? 'step' : undefined"
+              :aria-label="t('engine.previewAt', { index })"
+              @click="viewedId !== row.id || browsing?.offset !== index ? browse(row.candidate, index) : undefined">
+              <span><GameIcon :name="viewedId === row.id && browsing?.offset === index ? 'current' : 'jump'" /></span>
+            </button>
+            <div v-if="index < row.candidate.notation.length" class="engine-pv-action" :class="[
+              ((position?.player ?? Player.W) + index) % 2 === Player.W ? 'engine-pv-action--white' : 'engine-pv-action--black',
+              { 'engine-pv-action--current': viewedId === row.id && browsing?.offset === index + 1 },
+            ]" @click="focusMove(row.candidate, index, 0, false)">
+              <template v-if="row.candidate.segments?.[index]">
+                <span class="engine-serial">{{ row.candidate.segments[index].serial }}</span>
+                <span v-for="(move, moveIndex) in row.candidate.segments[index].moves" :key="moveIndex" class="engine-move">
+                  <button v-for="(segment, part) in move" :key="part" type="button"
+                    @click.stop="focusMove(row.candidate, index, moveIndex, part === 0 && move.length > 1)"
+                  >{{ segment }}</button>
+                </span>
+              </template>
+              <button v-else type="button">{{ row.candidate.notation[index] }}</button>
+            </div>
+          </template>
         </div>
       </article>
       <p v-if="snapshot.phase === 'complete' && !snapshot.candidates.length">{{ t(draft ? 'engine.noCompletion' : 'engine.noResult') }}</p>
@@ -362,42 +473,67 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
 
 <style scoped>
 .engine-panel { flex: 1 1 auto; min-width: 0; min-height: 0; gap: 8px; padding: 10px; font-size: 16px; }
-.engine-toolbar, .engine-context, .engine-candidate-tools, .engine-preview-bar { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.engine-toolbar { display: grid; grid-template-columns: auto 80px minmax(0, 1fr) auto auto; row-gap: 4px; }
+.engine-toolbar, .engine-context, .engine-preview-bar { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.engine-toolbar { display: grid; grid-template-columns: auto 72px minmax(0, 1fr) repeat(3, auto); flex: none; row-gap: 4px; }
 .engine-main-score { min-width: 0; font-size: 20px; font-weight: 400; font-variant-numeric: tabular-nums; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .engine-identity { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .engine-name { color: inherit; font-size: 17px; text-underline-offset: 3px; }
 .engine-build { margin-left: 6px; opacity: 0.6; font-size: 12px; }
 .engine-stats, .engine-candidate-depth, .engine-status { font-size: 13px; opacity: 0.7; overflow-wrap: anywhere; }
 .engine-stats { grid-column: 1 / -1; min-width: 0; height: 18px; line-height: 18px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.engine-context { justify-content: space-between; flex-wrap: wrap; font-size: 13px; }
+.engine-context { padding: 3px 0 7px; justify-content: space-between; flex-wrap: wrap; font-size: 13px; }
 .engine-draft-label { padding-right: 6px; margin-right: 4px; border-right: 1px solid currentColor; }
 .engine-find { margin: 6px 0 12px; width: 100%; }
-.engine-candidate-tools { flex-wrap: wrap; }
-.engine-position, .engine-pv, .engine-pv-action { border: 0; padding: 2px; background: none; color: inherit; font: inherit; cursor: pointer; border-radius: 3px; }
+.engine-position, .engine-pv-action { border: 0; padding: 2px; background: none; color: inherit; font: inherit; cursor: pointer; border-radius: 3px; }
 .engine-position { display: inline-flex; align-items: center; gap: 4px; }
-.engine-position .game-icon, .engine-pv .game-icon { width: 16px; height: 16px; }
-.engine-position:hover, .engine-pv:hover { background: var(--button-border-color); }
-.engine-position:focus-visible, .engine-pv:focus-visible, .engine-pv-action:focus-visible { outline: 2px solid var(--button-border-color); outline-offset: 1px; }
-.engine-pv-action:not(:disabled):hover, .engine-pv-action:focus-visible { outline: 1px solid currentColor; outline-offset: 1px; }
-.engine-pv-action--current { box-shadow: inset 0 -2px currentColor; }
-.engine-results { flex: 1 1 auto; min-height: 0; overflow: auto; padding-right: var(--scrollbar-content-gap); padding-bottom: var(--scrollbar-content-bottom-gap); }
+.engine-position .game-icon { width: 16px; height: 16px; }
+.engine-position:hover { background: var(--button-border-color); }
+.engine-all[aria-pressed=false] { opacity: 0.55; }
+.engine-all[aria-pressed=mixed] { box-shadow: inset 0 -4px var(--button-border-color); }
+.engine-settings .game-toggle { flex-direction: row-reverse; }
+.engine-results { flex: 1 1 auto; min-height: 0; overflow: hidden auto; padding-right: var(--scrollbar-content-gap); padding-bottom: var(--scrollbar-content-bottom-gap); }
 .engine-settings { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--button-border-color); font-size: 14px; }
 .engine-settings label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .engine-settings input, .engine-settings select, .engine-batch-settings input { box-sizing: border-box; min-width: 48px; max-width: 100%; width: 70px; height: 28px; border: 1px solid var(--button-border-color); border-radius: 4px; padding: 2px 4px; background: var(--button-fill-color); color: inherit; font: inherit; }
 .engine-settings .engine-search-mode { width: 110px; }
-.engine-candidate { padding: 8px 0; border-top: 1px solid var(--button-border-color); }
-.engine-line { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
-.engine-score { flex: 0 0 56px; font-size: 16px; font-weight: 400; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; padding-top: 2px; }
-.engine-moves { flex: 1; min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; font-family: var(--latin-serif-font); line-height: 1.35; }
-.engine-pv-action { box-sizing: border-box; padding: 2px var(--button-content-gap); border-radius: 8px; text-align: left; overflow-wrap: anywhere; max-width: 100%; }
+.engine-candidate { padding: 6px 3px; border-top: 1px solid var(--button-border-color); }
+.engine-hover { background: color-mix(in srgb, var(--button-text-color) 7%, transparent); }
+.engine-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.engine-score { font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.engine-candidate-depth { flex: none; margin-right: auto; white-space: nowrap; }
+.engine-retained .engine-score, .engine-retained-label { opacity: 0.7; }
+.engine-retained-label { font-size: 13px; grid-column: 1 / -1; }
+.engine-refresh { color: var(--pv-color); }
+.engine-arrow { display: grid; place-items: center; padding: 0; border: none; width: 18px; flex: none; height: 22px; background: none; cursor: pointer; }
+.engine-arrow::before { content: ''; width: 9px; height: 9px; border: 2px solid var(--pv-color); border-radius: 50%; transition: transform 120ms; }
+.engine-arrow[aria-pressed=true]::before { background: var(--pv-color); }
+.engine-hover .engine-arrow::before { transform: scale(1.18); }
+.engine-moves { min-width: 0; display: flex; flex-direction: column; font-family: var(--latin-serif-font); line-height: 1.35; margin-right: 22px; }
+.engine-pv-action { box-sizing: border-box; padding: 4px var(--button-content-gap); border-radius: 8px; text-align: left; overflow-wrap: anywhere; max-width: 100%; }
 .engine-pv-action--white { background: var(--record-white-bg); color: var(--record-white-text); }
 .engine-pv-action--black { background: var(--record-black-bg); color: var(--record-black-text); }
-.engine-pv { flex: 0 0 20px; width: 20px; height: 24px; padding: 0; }
-.engine-candidate-tools { margin-top: 4px; }
-.engine-candidate-depth { margin-right: auto; }
-.engine-preview-bar { flex-wrap: wrap; padding: 8px 0; font-size: 13px; }
-.engine-preview-bar span { flex: 1; text-align: center; }
+.engine-pv-action button { display: inline; background: none; color: inherit; font: inherit; border: 0; padding: 0; cursor: pointer; overflow-wrap: anywhere; max-width: 100%; }
+.engine-pv-action button:hover, .engine-pv-action button:focus-visible { text-decoration: underline; }
+.engine-serial { opacity: 0.75; margin-right: 0.35em; }
+.engine-move + .engine-move { margin-left: 0.35em; }
+.engine-compact { display: grid; grid-template-columns: 18px 58px minmax(0, 1fr) auto auto; align-items: center; column-gap: 5px; }
+.engine-compact .engine-line { display: contents; }
+.engine-compact .engine-pv { grid-column: 5; grid-row: 1; }
+.engine-compact .engine-refresh { grid-column: 4; grid-row: 1; }
+.engine-compact .engine-moves { grid-column: 3; grid-row: 1; flex-direction: row; gap: 4px; margin: 0; white-space: nowrap; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(to left, transparent, black 14px); padding-right: 14px; }
+.engine-compact .engine-pv-action { flex: none; max-width: none; padding: 1px 5px; font-size: 15px; border-radius: 5px; }
+.engine-compact .engine-pv-action--current { box-shadow: inset 0 -2px var(--pv-color); }
+.engine-preview-bar { flex: none; font-size: 13px; justify-content: center; padding-bottom: 3px; }
+.engine-preview-bar span { min-width: 110px; text-align: center; font-variant-numeric: tabular-nums; }
+.engine-cursor { --cursor-color: var(--record-participant-color, #766ade); display: flex; align-items: center; height: 10px; width: calc(100% + 22px); border: 0; background: none; padding: 0; cursor: pointer; opacity: 0; transition: opacity 180ms; color: white; }
+.engine-cursor::before { content: ''; flex: 1; height: 2px; background: var(--cursor-color); margin-right: -1px; }
+.engine-cursor span { display: grid; place-items: center; width: 32px; height: 21px; background: var(--cursor-color); clip-path: polygon(0 50%, 7px 0, 100% 0, 100% 100%, 7px 100%); }
+.engine-cursor .game-icon { width: 14px; height: 14px; margin-left: 4px; }
+.engine-cursor--current, .engine-cursor:hover, .engine-cursor:focus-visible { opacity: 1; }
+.engine-cursor span { color: var(--record-participant-text-color, white); pointer-events: none; }
+.engine-cursor { scroll-margin-block: 9px; }
+.engine-cursor::before { mask-image: linear-gradient(to right, transparent, black 18px); }
+.engine-moves:has(.engine-cursor:not(.engine-cursor--current):hover) .engine-cursor--current { opacity: 0.45; }
 .engine-error { color: var(--button-danger-border-color, var(--button-text-color)); overflow-wrap: anywhere; font-size: 14px; }
 .engine-error p { margin: 8px 0; }
 .engine-book, .engine-batch { border-top: 1px solid var(--button-border-color); padding: 8px 0 0; font-size: 14px; }

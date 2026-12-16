@@ -68,6 +68,7 @@ type RecordAnnotationEditor =
 
 const props = defineProps<{
   recordText: string
+  navigation: { previous?: GameRecordCursor, next?: GameRecordCursor }
   rows: GameRecordRow[]
   actionButtons: GameToolbarButton[]
   hasPendingMoves: boolean
@@ -1163,6 +1164,14 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div class="record-display-toolbar">
+      <div v-if="!online" class="record-navigation" @keydown.enter.stop @keydown.space.stop>
+        <GameButton v-for="direction in (['previous', 'next'] as const)" :key="direction" shape="circle" size="tiny"
+          :disabled="!navigation[direction]"
+          :title="t(direction === 'previous' ? 'settings.keybinding.recordPrevious' : 'settings.keybinding.recordNext')"
+          :aria-label="t(direction === 'previous' ? 'settings.keybinding.recordPrevious' : 'settings.keybinding.recordNext')"
+          @click="emit('rollbackCursor', navigation[direction]!)"
+        ><GameIcon :name="direction === 'previous' ? 'chevron-left' : 'chevron-right'" /></GameButton>
+      </div>
       <GameToggle
         v-model="showRecordClock"
         size="small"
@@ -1573,6 +1582,11 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
   flex-wrap: wrap;
   gap: calc(var(--button-content-gap) * 0.75);
+}
+
+.record-navigation {
+  display: flex;
+  gap: var(--button-content-gap);
 }
 
 .record-display-toolbar {

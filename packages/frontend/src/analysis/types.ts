@@ -46,6 +46,7 @@ export interface EngineCandidate {
   score: EngineScore | null
   actions: Action[]
   notation: string[]
+  segments?: { serial: string, moves: string[][] }[]
   truncated?: boolean
 }
 

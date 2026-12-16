@@ -197,7 +197,7 @@ describe('AnalysisSession', () => {
     const restored = harness(id, new AnalysisCache(store))
     restored.session.setPosition(GameState.create(), 'another-study')
     await vi.waitFor(() => expect(restored.snapshot.phase).toBe('complete'))
-    expect(restored.snapshot.candidates).toEqual([candidate])
+    expect(restored.snapshot.candidates).toEqual([{ ...candidate, segments: [{ serial: '1w.', moves: [['e4']] }] }])
     expect(restored.snapshot.progress.nodes).toBe(123)
     expect(restored.snapshot.progress.opening).toEqual(opening)
     expect(restored.provider.search).not.toHaveBeenCalled()

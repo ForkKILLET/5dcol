@@ -2,7 +2,7 @@ import { Action, Board, STANDARD_BOARD_SIZE, Player, Players as CorePlayers, Coo
 import * as FiveDPGN from '@5dcol/core/fiveDPGN'
 import { formatPosition } from '@5dcol/core/fiveDUCI'
 import { getAnalysisBranch, type AnalysisBranch } from '@/analysis/branch'
-import { resolveAnalysisPreview, type AnalysisPreviewRequest } from '@/analysis/preview'
+import { previewColors, resolveAnalysisPreview, type AnalysisPreviewRequest } from '@/analysis/preview'
 import { validateCompletion, type DraftCompletion } from '@/analysis/draft'
 import type { StudyAnalysisSaveRequest, StudyCommand, StudyDocument, StudyPatch, StudyPosition } from '@5dcol/shared/protocol'
 import { Disposable, Effect, Empty } from '@/utils'
@@ -646,7 +646,7 @@ export class Game extends Disposable(Empty) {
     let preview: ReturnType<typeof resolveAnalysisPreview> = null
     try { preview = base && request ? resolveAnalysisPreview(base, request) : null }
     catch { /* A stale candidate must never change the document or the displayed position. */ }
-    if (!preview || preview.offset === 0) {
+    if (!preview?.browsing) {
       if (this.analysisPreviewCamera && this.analysisPreview?.base === this.multiverse) {
         this.setViewportImmediate(this.analysisPreviewCamera, { cancelMotion: true })
       }
@@ -656,10 +656,12 @@ export class Game extends Disposable(Empty) {
       this.analysisPreviewCamera ??= { ...this.renderer.getCamera() }
     }
     this.analysisPreview = preview ? { ...preview, base: this.multiverse } : null
-    if (preview?.offset) {
+    if (preview?.browsing) {
       this.selectedPiece = null
       this.clearHoverState()
-      this.focusNewBoards(this.multiverse, preview.state.multiverse)
+      if (preview.focus) this.pulseBoard(preview.focus.l, preview.focus.m)
+      else if (preview.offset) this.focusNewBoards(this.multiverse, preview.state.multiverse)
+      else if (this.analysisPreviewCamera) this.setViewportImmediate(this.analysisPreviewCamera, { cancelMotion: true })
     }
     this.syncToolbarButtons()
   }
@@ -1278,7 +1280,7 @@ export class Game extends Disposable(Empty) {
   }
 
   private canControlTurn(): boolean {
-    if (this.analysisPreview?.offset && this.analysisPreview.base === this.multiverse) return false
+    if (this.analysisPreview?.browsing && this.analysisPreview.base === this.multiverse) return false
     if (this.isExternallyFinished()) return true
 
     return this.ctx.getPlayerController?.(this.player) !== 'engine'
@@ -1477,12 +1479,12 @@ export class Game extends Disposable(Empty) {
       return
     }
     if (! this.pointer.dragExceeded) {
-      if (this.analysisPreview?.offset && this.analysisPreview.base === this.multiverse) { /* Read-only PV preview. */ }
+      if (this.analysisPreview?.browsing && this.analysisPreview.base === this.multiverse) { /* Read-only PV preview. */ }
       else if (this.pointer.clickButton === 2) this.handleRecordMarkerClick(screen)
       else if (this.pointer.clickRecordFocus) this.handleBoardRecordFocusClick(screen)
       else this.handleBoardClick(screen)
     }
-    else if (this.pointer.clickButton === 2 && !this.analysisPreview?.offset) {
+    else if (this.pointer.clickButton === 2 && !this.analysisPreview?.browsing) {
       this.handleRecordMarkerDrag(screen)
     }
     this.finishPointerGesture()
@@ -1750,13 +1752,18 @@ export class Game extends Disposable(Empty) {
   }
 
   public focusBoard(l: number, m: number, options: ViewportFocusOptions = {}) {
-    this.syncLayoutMultiverse()
-    const motion = this.focusRect(this.layout.getBoardRect(l, m), options)
+    this.pulseBoard(l, m, options)
     this.focusedBoard = { l, m }
     this.axisViewState = {
       ...this.axisViewState,
       l,
     }
+    this.persistWorkspaceState(this.syncWorkspace())
+  }
+
+  private pulseBoard(l: number, m: number, options: ViewportFocusOptions = {}) {
+    this.syncLayoutMultiverse()
+    const motion = this.focusRect(this.layout.getBoardRect(l, m), options)
     this.boardFocusPulse = {
       ...(options.axisFocus ? { axisFocus: options.axisFocus } : {}),
       l,
@@ -1766,7 +1773,6 @@ export class Game extends Disposable(Empty) {
       heldForMotion: false,
       releaseStartedAt: null,
     }
-    this.persistWorkspaceState(this.syncWorkspace())
   }
 
   public getAxisViewState(): GameAxisViewState {
@@ -2303,7 +2309,7 @@ export class Game extends Disposable(Empty) {
   }
 
   private updateInteraction() {
-    if (this.isMoveAnimating() || (this.analysisPreview?.offset && this.analysisPreview.base === this.multiverse)) {
+    if (this.isMoveAnimating() || (this.analysisPreview?.browsing && this.analysisPreview.base === this.multiverse)) {
       this.hoverSquare = null
       this.hoverPiece = null
       this.hoverCheckWarning = null
@@ -2592,7 +2598,7 @@ export class Game extends Disposable(Empty) {
   }
 
   private handleBoardClick(screen: Vec2) {
-    if (this.analysisPreview?.offset && this.analysisPreview.base === this.multiverse) return
+    if (this.analysisPreview?.browsing && this.analysisPreview.base === this.multiverse) return
     if (this.isMoveAnimating()) return
     if (this.gameInputDisabled) return
     if (this.canControlTurn()) {
@@ -4774,7 +4780,7 @@ export class Game extends Disposable(Empty) {
     }
 
     this.renderSpacelikeLabels(board, x0, y0, layers.board, alpha, metrics)
-    if (!options.preview) this.renderBoardFocusMask(l, m, [x0, y0], alpha, metrics)
+    this.renderBoardFocusMask(l, m, [x0, y0], alpha, metrics, options.preview)
     this.renderMoveFormationArrow(board, alpha)
     if (!options.preview) this.renderCheckBadge(l, m, [x0, y0], alpha, metrics.contentSize)
   }
@@ -4952,7 +4958,7 @@ export class Game extends Disposable(Empty) {
     this.renderRecordMarkerArrowPolygon(geometry, color, order)
   }
 
-  private renderRecordMarkerArrowPolygon(geometry: MoveArrowGeometry, color: Color4, order: number) {
+  private renderRecordMarkerArrowPolygon(geometry: MoveArrowGeometry, color: Color4, order: number, opacity = 0.7) {
     const points = geometry.straight === true
       ? getStraightMoveArrowPolygon(geometry.from, geometry.to)
       : getMoveArrowPolygon(
@@ -4968,7 +4974,7 @@ export class Game extends Disposable(Empty) {
       layer: RenderLayer.MoveHighlight,
       order: 8000 + order,
       points,
-      fill: Color4.withAlpha(color, 0.7),
+      fill: Color4.withAlpha(color, opacity),
       stroke: null,
     })
   }
@@ -5090,7 +5096,7 @@ export class Game extends Disposable(Empty) {
     return this.toDisplayCoord(displayCoord, boardSize)
   }
 
-  private renderBoardFocusMask(l: number, m: number, pos: Vec2, alpha: number, metrics: BoardRenderMetrics) {
+  private renderBoardFocusMask(l: number, m: number, pos: Vec2, alpha: number, metrics: BoardRenderMetrics, preview = false) {
     const focusPulse = this.getBoardFocusPulseProgress(l, m)
 
     if (focusPulse > 0) {
@@ -5106,6 +5112,7 @@ export class Game extends Disposable(Empty) {
       })
     }
 
+    if (preview) return
     const axisFocusRect = this.getBoardAxisFocusRect(l, m, pos, metrics)
     if (! axisFocusRect) return
 
@@ -5278,16 +5285,21 @@ export class Game extends Disposable(Empty) {
       this.analysisPreview = null
       return
     }
-    preview.action.moves.forEach((move, index) => {
-      const m = Coord.boardIndex(move.from, preview.player)
-      const targetM = Coord.boardIndex(move.to, preview.player)
-      const from = this.getVisibleSquareCenter(move.from.l, m, move.from)
-      const to = this.getVisibleSquareCenter(move.to.l, targetM, move.to)
-      const geometry = Coord.isSameBoard(move.from, move.to)
-        ? this.getStraightArrowGeometry(from, to)
-        : this.getCurvedArrowGeometry(from, to, preview.player)
-      if (geometry) this.renderRecordMarkerArrowPolygon(geometry, Colors.MoveArrowFill, index)
-    })
+    let order = 0
+    for (const group of preview.groups) {
+      const [r, g, b] = previewColors[group.color] ?? previewColors[0]
+      const color = Color4.fromRgba(r, g, b, 1)
+      for (const move of group.action.moves) {
+        const m = Coord.boardIndex(move.from, preview.player)
+        const targetM = Coord.boardIndex(move.to, preview.player)
+        const from = this.getVisibleSquareCenter(move.from.l, m, move.from)
+        const to = this.getVisibleSquareCenter(move.to.l, targetM, move.to)
+        const geometry = Coord.isSameBoard(move.from, move.to)
+          ? this.getStraightArrowGeometry(from, to)
+          : this.getCurvedArrowGeometry(from, to, preview.player)
+        if (geometry) this.renderRecordMarkerArrowPolygon(geometry, color, order++, group.opacity)
+      }
+    }
   }
 
   private renderMoveArrow(move: Move, player: Player, alpha = 1, order = 0) {

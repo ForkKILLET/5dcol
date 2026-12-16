@@ -1,7 +1,7 @@
 import { Board, Coord, GameState, Line, Move, Multiverse, type Action } from '@5dcol/core'
 import { orderDraft } from '../draft'
 import { parseAction, parsePrincipalVariation } from '@5dcol/core/fiveDUCI'
-import { formatContinuation } from '@5dcol/core/fiveDPGN'
+import { candidateNotation } from '../candidates'
 import { EngineError, type EngineCandidate, type EngineEvent, type EngineRequest, type EngineResult, type OpeningInfo } from '../types'
 import { parseKairosInfo, type KairosInfo } from './info'
 
@@ -61,21 +61,14 @@ export function createKairosSearch(request: EngineRequest, emit: (event: EngineE
   const pending = new Map<number, KairosInfo>()
   let lastProgress = -Infinity
   let lastStats: KairosInfo | null = null
-  const formatted = new Map<number, { pv: string, actions: Action[], notation: string[], truncated: boolean }>()
-  const notation = (actions: Action[]) => formatContinuation(actions, request.state, {
-    includePieceSymbols: true, includeTravelMarkers: true, includeCaptureMarkers: true, includePromotionMarkers: true,
-    omitUnnecessarySourceSquares: true, omitSingleMoveSourceBoards: true, includeCheckMarkers: false,
-  })
-    .map((action, index) => {
-      const moves = index === 0 && request.draft ? action.moves.slice(request.draft.length) : action.moves
-      return `${action.serial} ${moves.map(move => move.text).join(' ')}`
-    })
+  const formatted = new Map<number, { pv: string, candidate: EngineCandidate }>()
+  const notation = (actions: Action[]) => candidateNotation(actions, request.state, request.draft)
 
   const candidate = (info: KairosInfo) => {
     if (! info.pv) return
     const cached = formatted.get(info.rank)
     if (cached?.pv === info.pv) {
-      const value = { rank: info.rank, depth: info.depth ?? 0, score: info.score, actions: cached.actions, notation: cached.notation, truncated: cached.truncated }
+      const value = { ...cached.candidate, depth: info.depth ?? 0, score: info.score }
       candidates.set(info.rank, value)
       emit({ type: 'progress', progress: { candidate: value } })
       return
@@ -106,11 +99,11 @@ export function createKairosSearch(request: EngineRequest, emit: (event: EngineE
     if (actions.length === 0) return
     const value: EngineCandidate = {
       rank: info.rank, depth: info.depth ?? 0, score: info.score, actions,
-      notation: notation(actions),
+      ...notation(actions),
       truncated: fullLine.length > actions.length,
     }
     candidates.set(info.rank, value)
-    formatted.set(info.rank, { pv: info.pv, actions, notation: value.notation, truncated: Boolean(value.truncated) })
+    formatted.set(info.rank, { pv: info.pv, candidate: value })
     emit({ type: 'progress', progress: { candidate: value } })
   }
   const flush = () => {
@@ -148,7 +141,7 @@ export function createKairosSearch(request: EngineRequest, emit: (event: EngineE
       const first = candidates.get(1)
       if (bestAction && (! first || ! sameAction(first.actions[0], bestAction))) {
         // A time-limited result may have no completed PV/score; never invent one.
-        candidates.set(1, { rank: 1, depth: 0, score: null, actions: [bestAction], notation: notation([bestAction]) })
+        candidates.set(1, { rank: 1, depth: 0, score: null, actions: [bestAction], ...notation([bestAction]) })
       }
       if (! bestAction) candidates.clear()
       return { bestAction, candidates: [...candidates.values()].sort((a, b) => a.rank - b.rank) }

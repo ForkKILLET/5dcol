@@ -74,7 +74,7 @@ describe('analysis result cache', () => {
     const cache = new AnalysisCache({ get: async () => stored, put: async () => {} })
     const value = await cache.get('position', GameState.create())
     expect(value?.progress.opening).toBeNull()
-    expect(value?.result.candidates).toEqual([candidate])
+    expect(value?.result.candidates).toEqual([{ ...candidate, segments: [{ serial: '1w.', moves: [['e4']] }] }])
   })
 
   it('restores results and statistics through a fresh memory cache', async () => {
@@ -82,11 +82,11 @@ describe('analysis result cache', () => {
     const store = { get: async (key: string) => disk.get(key), put: async (value: CachedAnalysis) => { disk.set(value.key, structuredClone(value)) } }
     await new AnalysisCache(store).put(entry())
     const value = await new AnalysisCache(store).get('position', GameState.create())
-    expect(value?.result.candidates).toEqual([candidate])
+    expect(value?.result.candidates).toEqual([{ ...candidate, segments: [{ serial: '1w.', moves: [['e4']] }] }])
     expect(value?.progress).toEqual({ depth: 4, nodes: 123 })
     expect(value?.complete).toBe(true)
     value!.result.candidates[0].actions[0].moves[0].to.y = 0
-    expect((await new AnalysisCache(store).get('position', GameState.create()))?.result.candidates).toEqual([candidate])
+    expect((await new AnalysisCache(store).get('position', GameState.create()))?.result.candidates).toEqual([{ ...candidate, segments: [{ serial: '1w.', moves: [['e4']] }] }])
   })
 
   it('bounds the memory cache and keeps recent entries', async () => {

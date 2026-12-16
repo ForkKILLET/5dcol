@@ -14,6 +14,10 @@ export const GAME_KEYBINDING_ACTIONS = [
   'toggleViewPlayer',
   'recordPrevious',
   'recordNext',
+  'enginePrevious',
+  'engineNext',
+  'candidatePrevious',
+  'candidateNext',
   'recordBlockStart',
   'recordBlockEnd',
   'cycleRecordVariation',
@@ -60,6 +64,10 @@ export const DEFAULT_GAME_KEYBINDINGS: GameKeybindingSettings = {
   toggleViewPlayer: [key('KeyU')],
   recordPrevious: [key('BracketLeft')],
   recordNext: [key('BracketRight')],
+  enginePrevious: [key('BracketLeft')],
+  engineNext: [key('BracketRight')],
+  candidatePrevious: [],
+  candidateNext: [],
   recordBlockStart: [key('BracketLeft', { shift: true })],
   recordBlockEnd: [key('BracketRight', { shift: true })],
   cycleRecordVariation: [key('Backslash')],
@@ -147,6 +155,10 @@ export const GameKeybindingSettingsSchema = z.preprocess(
     toggleViewPlayer: createActionSchema(),
     recordPrevious: createActionSchema(),
     recordNext: createActionSchema(),
+    enginePrevious: createActionSchema(),
+    engineNext: createActionSchema(),
+    candidatePrevious: createActionSchema(),
+    candidateNext: createActionSchema(),
     recordBlockStart: createActionSchema(),
     recordBlockEnd: createActionSchema(),
     cycleRecordVariation: createActionSchema(),
@@ -203,6 +215,19 @@ export const getGameKeybindingAction = (
   return actions.find(action => settings[action].some(candidate => isSameGameKeybinding(candidate, binding))) ?? null
 }
 
+export const PREVIEW_NAVIGATION = [
+  'enginePrevious',
+  'engineNext',
+  'candidatePrevious',
+  'candidateNext',
+] as const
+
+const navigationScope = (action: GameKeybindingAction) => {
+  if (action === 'recordPrevious' || action === 'recordNext') return 'record'
+  if (PREVIEW_NAVIGATION.some(key => key === action)) return 'preview'
+  return null
+}
+
 export const findGameKeybindingConflict = (
   settings: GameKeybindingSettings,
   action: GameKeybindingAction,
@@ -211,7 +236,8 @@ export const findGameKeybindingConflict = (
 ): GameKeybindingAction | null => {
   if (! binding) return null
   return GAME_KEYBINDING_ACTIONS.find(candidate => (
-    settings[candidate].some((candidateBinding, candidateIndex) => (
+    (!navigationScope(action) || !navigationScope(candidate) || navigationScope(action) === navigationScope(candidate))
+    && settings[candidate].some((candidateBinding, candidateIndex) => (
       (candidate !== action || candidateIndex !== bindingIndex)
       && isSameGameKeybinding(candidateBinding, binding)
     ))

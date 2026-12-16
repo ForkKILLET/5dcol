@@ -36,6 +36,7 @@ export interface GamePanelViewportInsets {
 interface PanelLayoutOptions {
   clockAvailable: ComputedRef<boolean>
   engineAvailable: ComputedRef<boolean>
+  analysisActive: ComputedRef<boolean>
   onlineStudyActive: ComputedRef<boolean>
   viewportHeight: Ref<number>
   viewportWidth: Ref<number>
@@ -144,6 +145,7 @@ const DEFAULT_LAYOUT: StoredPanelLayout = {
 export function usePanelLayout({
   clockAvailable,
   engineAvailable,
+  analysisActive,
   onlineStudyActive,
   viewportHeight,
   viewportWidth,
@@ -436,7 +438,7 @@ export function usePanelLayout({
     const group = findGroupInSide(side, groupId)
     if (! group) return null
 
-    const width = clampGroupWidth(group, size, viewportWidth.value)
+    const width = clampGroupWidth(group, size, viewportWidth.value, analysisActive.value)
     const snapWidth = options.snap === false ? null : getGroupWidthSnapCandidate(side, groupId, width)
     if (snapWidth !== null) {
       group.width = snapWidth
@@ -488,7 +490,7 @@ export function usePanelLayout({
   }
 
   function getGroupWidth(side: GamePanelSide, group: GamePanelGroup): number {
-    return clampGroupWidth(group, group.width ?? getDefaultGroupWidth(side, group.panelIds), viewportWidth.value)
+    return clampGroupWidth(group, group.width ?? getDefaultGroupWidth(side, group.panelIds), viewportWidth.value, analysisActive.value)
   }
 
   function getGroupHeight(group: GamePanelGroup): number {
@@ -534,6 +536,7 @@ export function usePanelLayout({
 
     const items = snapshot.groups.map(group => ({
       bottomPx: group.topPx + group.heightPx,
+      minimum: analysisActive.value && findGroupInSide(side, group.id)?.panelIds.includes('engine') ? 200 : MIN_GROUP_HEIGHT,
       id: group.id,
       topPx: group.topPx,
     }))
@@ -542,11 +545,12 @@ export function usePanelLayout({
 
     const gapPx = getPanelGroupGapPx(snapshot.totalHeightPx)
     const totalGapPx = gapPx * Math.max(0, items.length - 1)
-    const minHeightPx = Math.max(1, Math.min(MIN_GROUP_HEIGHT, (snapshot.totalHeightPx - totalGapPx) / items.length))
+    const scale = Math.min(1, (snapshot.totalHeightPx - totalGapPx) / items.reduce((sum, item) => sum + item.minimum, 0))
+    for (const item of items) item.minimum = Math.max(1, item.minimum * scale)
     if (snapshot.edge === 'after') {
-      resizeGroupAfterEdge(items, index, deltaPx, snapshot.totalHeightPx, minHeightPx, gapPx)
+      resizeGroupAfterEdge(items, index, deltaPx, snapshot.totalHeightPx, gapPx)
     } else {
-      resizeGroupBeforeEdge(items, index, deltaPx, minHeightPx, gapPx)
+      resizeGroupBeforeEdge(items, index, deltaPx, gapPx)
     }
 
     for (const item of items) {
@@ -751,8 +755,8 @@ function getGroupMinWidth(group: Pick<GamePanelGroup, 'panelIds'>): number {
   return group.panelIds.reduce((max, id) => Math.max(max, getMinPanelSize(id)), 0)
 }
 
-function clampGroupWidth(group: Pick<GamePanelGroup, 'panelIds'>, size: number, viewportWidth: number): number {
-  const minSize = getGroupMinWidth(group)
+function clampGroupWidth(group: Pick<GamePanelGroup, 'panelIds'>, size: number, viewportWidth: number, analysis = false): number {
+  const minSize = Math.max(getGroupMinWidth(group), analysis && group.panelIds.includes('engine') ? 300 : 0)
   const maxWidth = Math.max(minSize, viewportWidth - Sizes.ButtonTop * 2)
   return Math.min(Math.max(size, minSize), maxWidth)
 }
@@ -1030,16 +1034,15 @@ function removeGroupStretchEdge(stretch: GamePanelStretch, edge: GamePanelGroupR
 }
 
 function resizeGroupAfterEdge(
-  items: Array<{ bottomPx: number; id: string; topPx: number }>,
+  items: Array<{ bottomPx: number; minimum: number; topPx: number }>,
   index: number,
   deltaPx: number,
   totalHeightPx: number,
-  minHeightPx: number,
   gapPx: number,
 ) {
   const item = items[index]
   const startBottom = item.bottomPx
-  const minBottom = item.topPx + minHeightPx
+  const minBottom = item.topPx + item.minimum
   const desiredBottom = startBottom + deltaPx
 
   if (desiredBottom <= startBottom) {
@@ -1047,8 +1050,7 @@ function resizeGroupAfterEdge(
     return
   }
 
-  const trailingItemCount = items.length - index - 1
-  const maxBottom = totalHeightPx - minHeightPx * trailingItemCount - gapPx * trailingItemCount
+  const maxBottom = items.slice(index + 1).reduce((limit, next) => limit - next.minimum - gapPx, totalHeightPx)
   item.bottomPx = Math.min(Math.max(minBottom, desiredBottom), maxBottom)
   let requiredTop = item.bottomPx + gapPx
   for (let i = index + 1; i < items.length; i++) {
@@ -1056,27 +1058,26 @@ function resizeGroupAfterEdge(
     if (next.topPx >= requiredTop) break
 
     const originalBottom = next.bottomPx
-    if (originalBottom - requiredTop >= minHeightPx) {
+    if (originalBottom - requiredTop >= next.minimum) {
       next.topPx = requiredTop
       break
     }
 
     next.topPx = requiredTop
-    next.bottomPx = requiredTop + minHeightPx
+    next.bottomPx = requiredTop + next.minimum
     requiredTop = next.bottomPx + gapPx
   }
 }
 
 function resizeGroupBeforeEdge(
-  items: Array<{ bottomPx: number; id: string; topPx: number }>,
+  items: Array<{ bottomPx: number; minimum: number; topPx: number }>,
   index: number,
   deltaPx: number,
-  minHeightPx: number,
   gapPx: number,
 ) {
   const item = items[index]
   const startTop = item.topPx
-  const maxTop = item.bottomPx - minHeightPx
+  const maxTop = item.bottomPx - item.minimum
   const desiredTop = startTop + deltaPx
 
   if (desiredTop >= startTop) {
@@ -1084,7 +1085,7 @@ function resizeGroupBeforeEdge(
     return
   }
 
-  const minTop = minHeightPx * index + gapPx * index
+  const minTop = items.slice(0, index).reduce((limit, previous) => limit + previous.minimum + gapPx, 0)
   item.topPx = Math.max(minTop, Math.min(maxTop, desiredTop))
   let requiredBottom = item.topPx - gapPx
   for (let i = index - 1; i >= 0; i--) {
@@ -1092,13 +1093,13 @@ function resizeGroupBeforeEdge(
     if (previous.bottomPx <= requiredBottom) break
 
     const originalTop = previous.topPx
-    if (requiredBottom - originalTop >= minHeightPx) {
+    if (requiredBottom - originalTop >= previous.minimum) {
       previous.bottomPx = requiredBottom
       break
     }
 
     previous.bottomPx = requiredBottom
-    previous.topPx = requiredBottom - minHeightPx
+    previous.topPx = requiredBottom - previous.minimum
     requiredBottom = previous.topPx - gapPx
   }
 }

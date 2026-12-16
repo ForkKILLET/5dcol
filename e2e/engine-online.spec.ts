@@ -294,7 +294,7 @@ test('keeps branch batch results private and does not publish an automatic study
   const created = await createRoom(request, backendURL)
   await openStudy(page, backendURL, created.room.id, created.user.id)
   const panel = await openEngine(page)
-  await panel.locator('.engine-settings input').fill('0.25')
+  await panel.locator('.engine-settings input[type=number]').fill('0.25')
   await panel.locator('.engine-batch > summary').click()
   await panel.getByRole('button', { name: 'Analyse branch range', exact: true }).click()
   await expect(panel.locator('.engine-batch-status')).toContainText('Complete: 1/1', { timeout: 30_000 })

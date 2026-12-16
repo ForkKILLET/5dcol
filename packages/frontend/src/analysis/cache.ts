@@ -1,4 +1,5 @@
 import { Board, GameState, Line, Multiverse, Pieces, type Move } from '@5dcol/core'
+import { candidateNotation } from './candidates'
 import { startsWithDraft } from './draft'
 import { z } from 'zod'
 import { normalizeEngineOptions, type EngineOptions, type EngineProgress, type EngineProvider, type EngineResult } from './types'
@@ -55,6 +56,7 @@ export async function analysisCacheKey(state: GameState, provider: Pick<EnginePr
 const CoordSchema = z.object({ l: z.number().int(), t: z.number().int().nonnegative(), x: z.number().int().nonnegative(), y: z.number().int().nonnegative() })
 const ActionSchema = z.object({ moves: z.array(z.object({ from: CoordSchema, to: CoordSchema })).min(1).max(2000) })
 const CandidateSchema = z.object({
+  segments: z.array(z.object({ serial: z.string(), moves: z.array(z.array(z.string())) })).optional(),
   rank: z.number().int().min(1).max(3), depth: z.number().nonnegative(),
   score: z.object({
     kind: z.enum(['cp', 'mate']), value: z.number(), bound: z.enum(['lower', 'upper']).optional(),
@@ -169,7 +171,11 @@ export class AnalysisCache {
       for (const candidate of parsed.data.result.candidates) {
         const first = candidate.actions[0]
         if (draft && (first.moves.length <= draft.length || !startsWithDraft(first, draft))) return null
-        if (!memory) candidate.actions.reduce((current, action) => GameState.applyLegalAction(current, action), state)
+        if (!memory) {
+          candidate.actions.reduce((current, action) => GameState.applyLegalAction(current, action), state)
+          // Older disk entries only have the joined notation, not clickable move segments.
+          candidate.segments ??= candidateNotation(candidate.actions, state, draft).segments
+        }
       }
     }
     catch { return null }

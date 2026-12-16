@@ -32,7 +32,7 @@ import { Animations, ButtonColors, Colors, Sizes, type ButtonColorPreset } from 
 import { Game, type GameAxisViewFocusTarget, type GameExportFormat, type GameExportMode, type GameExportRequest, type GameRecordCursor, type GameRecordMoveFocusTarget, type GameRecordMoveSegment, type GameRecordRow, type GameStatusView, type GameToolbarButton } from '@engine/game'
 import { isTextInputEvent } from '@engine/gameInput'
 import { GAME_STORAGE_KEY, type GameWorkspaceState } from '@engine/gameState'
-import { getGameKeybindingAction, type GameKeybindingAction } from '@engine/keybinding'
+import { PREVIEW_NAVIGATION, getGameKeybindingAction, type GameKeybindingAction } from '@engine/keybinding'
 import { Logger, type GameMessage } from '@engine/logger'
 import { getMainMenuLayout } from '@engine/mainMenuLayout'
 import { MatchClient, type MatchRoomStateSubscription, type MatchServerState, type StudyRoomStateSubscription } from '@engine/matchClient'
@@ -226,6 +226,7 @@ const engineBranch = shallowRef<AnalysisBranch | null>(null)
 const engineBatchRequest = shallowRef<{ id: number, lineId: number, branch: AnalysisBranch, studyId: string } | null>(null)
 const enginePreview = shallowRef<AnalysisPreviewRequest | null>(null)
 const enginePreviewExitId = ref(0)
+const engineNavigation = shallowRef<{ direction: number, candidate: boolean }>()
 const localEngineOpponent = computed(() => {
   const opponent = activeLocalVersus.value?.opponent
   return opponent?.type === 'engine' ? opponent : null
@@ -242,6 +243,7 @@ const engineSaveDisabledReason = computed(() => {
 })
 const panelLayout = usePanelLayout({
   clockAvailable,
+  analysisActive: computed(() => Boolean(activeLocalStudy.value || activeOnlineStudy.value)),
   engineAvailable: computed(() => gameStarted.value && (activeLocalStudy.value !== null || activeOnlineStudy.value !== null || localEngineOpponent.value !== null)),
   onlineStudyActive: computed(() => activeOnlineStudy.value !== null),
   viewportHeight,
@@ -1984,6 +1986,7 @@ function playMainMenuAnnihilateSound() {
 
 function focusRecordSegment(segment: GameRecordMoveSegment) {
   if (! gameStarted.value) return
+  if (enginePreview.value?.browsing) exitEnginePreview()
   const moveCursor = ! onlineSession.value || activeOnlineStudy.value !== null
   if (! game?.focusRecordMoveSegment(segment, { moveCursor })) return
   if (
@@ -2021,6 +2024,7 @@ function rollbackToRecordCursor(
     && ! preserveOnlineStudyFollow
     && ! shouldPreserveOnlineStudyFollowOnManualCursorMove()
   ) setOnlineStudyFollowUser(null)
+  if (enginePreview.value?.browsing) exitEnginePreview()
   if (sound) playUISound()
   game?.rollbackToRecordCursor(cursor)
 }
@@ -2069,27 +2073,20 @@ function isRecordCursor(row: GameRecordRow): row is GameRecordCursor {
   return row.kind === 'cursor'
 }
 
-function jumpRecordCursor(direction: -1 | 1) {
-  if (! gameStarted.value) return
-  if (onlineSession.value) return
-
+const recordNavigation = computed(() => {
   const cursors = recordActions.value.filter(isRecordCursor)
-  const currentIndex = cursors.findIndex(cursor => cursor.current === true)
-  if (currentIndex < 0) return
-
-  const current = cursors[currentIndex]!
-  const target = cursors.find(cursor => (
+  const current = cursors.find(cursor => cursor.current)
+  const adjacent = (delta: number) => current && cursors.find(cursor => (
     cursor.recordLineId === current.recordLineId
-    && cursor.recordActionIndex === current.recordActionIndex + direction
+    && cursor.recordActionIndex === current.recordActionIndex + delta
   ))
-  if (! target) return
+  return { previous: adjacent(-1), next: adjacent(1) }
+})
 
-  if (game?.rollbackToRecordCursor(target)) {
-    if (activeOnlineStudy.value && ! shouldPreserveOnlineStudyFollowOnManualCursorMove()) {
-      setOnlineStudyFollowUser(null)
-    }
-    playUISound()
-  }
+function jumpRecordCursor(direction: -1 | 1) {
+  const { previous, next } = recordNavigation.value
+  const target = direction < 0 ? previous : next
+  if (target) rollbackToRecordCursor(target)
 }
 
 function jumpRecordBlockBoundary(boundary: 'start' | 'end') {
@@ -2829,7 +2826,7 @@ function getWindowKeybindingAction(
 }
 
 function handleWindowKeyDown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && enginePreview.value?.offset) { exitEnginePreview(); return }
+  if (e.key === 'Escape' && dialogMode.value === 'none' && enginePreview.value?.browsing) { exitEnginePreview(); return }
   if (! loading.value && ! gameStarted.value) startAmbience()
 
   if (e.key === 'Escape') {
@@ -2860,7 +2857,19 @@ function handleWindowKeyDown(e: KeyboardEvent) {
 
   if (! gameStarted.value || isShortcutBlocked(e)) return
 
+  if (enginePreview.value?.browsing) {
+    const step = getWindowKeybindingAction(e, PREVIEW_NAVIGATION)
+    if (step) {
+      e.preventDefault()
+      engineNavigation.value = {
+        candidate: step === 'candidatePrevious' || step === 'candidateNext',
+        direction: step === 'candidatePrevious' || step === 'enginePrevious' ? -1 : 1,
+      }
+      return
+    }
+  }
   const action = getWindowKeybindingAction(e, WINDOW_KEYBINDING_ACTIONS)
+  if (enginePreview.value?.browsing && (action === 'recordPrevious' || action === 'recordNext')) return
   if (! action) return
 
   switch (action) {
@@ -4435,7 +4444,7 @@ watch([exportFormat, exportMode], () => {
         v-if="gameStarted"
         class="game-status-stack"
       >
-        <div v-if="enginePreview?.offset" class="engine-preview-notice" role="status">
+        <div v-if="enginePreview?.browsing" class="engine-preview-notice" role="status">
           <span>{{ t('engine.previewStep', { index: enginePreview.offset, total: enginePreview.actions.length }) }}</span>
           <GameButton shape="circle" size="tiny" :title="t('engine.exitPreview')" :aria-label="t('engine.exitPreview')" @click="exitEnginePreview"><GameIcon name="x" /></GameButton>
         </div>
@@ -4555,6 +4564,7 @@ watch([exportFormat, exportMode], () => {
               :branch="engineBranch"
               :batch-request="engineBatchRequest?.studyId === getActiveStudyWorkspaceId() ? engineBatchRequest : null"
               :preview-exit-id="enginePreviewExitId"
+              :navigation="engineNavigation"
               :save-analysis="saveEngineAnalysis"
               :complete-draft="completeEngineDraft"
               :can-complete-draft="canCompleteDraft"
@@ -4571,6 +4581,7 @@ watch([exportFormat, exportMode], () => {
               :style="menuButtonStyle"
               :record-text="recordText"
               :rows="recordActions"
+              :navigation="recordNavigation"
               :action-buttons="recordActionButtons"
               :has-pending-moves="recordHasPendingMoves"
               :online="onlineSession !== null"
