@@ -1,6 +1,10 @@
 import type { APIRequestContext, Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { importGameState } from '../packages/core/src/fiveDPGN'
 import type { StudyRoomEvent } from '../packages/shared/src/protocol'
 import { test, expect } from './fixtures/backend'
+import { configureTimedAnalysis } from './fixtures/analysis'
 
 test.setTimeout(90_000)
 
@@ -39,6 +43,7 @@ async function openEngine(page: Page) {
   }
   const panel = page.locator('.engine-panel')
   await expect(panel).toBeVisible()
+  await configureTimedAnalysis(panel)
   return panel
 }
 
@@ -48,6 +53,44 @@ async function cursor(page: Page) {
     return (Object.values(values)[0] as { recordCursor: { recordLineId: number, recordActionIndex: number } }).recordCursor
   })
 }
+
+test('keeps draft completion private until the whole turn is submitted', async ({ page, request, backendURL }, testInfo) => {
+  const source = readFileSync(join(__dirname, '../test/fixtures/records/engine-multi-board.5dpgn'), 'utf8')
+  const document = {
+    id: 'draft', title: 'Draft', initialMultiverse: importGameState(source).initialMultiverse,
+    rootBranchId: 'root', branches: [{ id: 'root', parent: null, actionIds: [], createdAt: 1 }],
+    actions: [], annotations: [], createdAt: 1, updatedAt: 1,
+  }
+  const response = await request.post(`${backendURL}/studies`, { data: { name: 'Draft', nickname: 'Owner', private: false, document } })
+  expect(response.ok()).toBe(true)
+  const { room, user } = await response.json()
+  await openStudy(page, backendURL, room.id, user.id)
+  const panel = await openEngine(page)
+  await panel.getByRole('button', { name: 'Analysis settings', exact: true }).click()
+  const canvas = page.locator('.game > canvas')
+  await canvas.click({ position: { x: 602, y: 773 } })
+  await canvas.click({ position: { x: 602, y: 723 } })
+  const search = panel.getByRole('button', { name: 'Find remaining moves' })
+  await expect(search).toBeVisible({ timeout: 3000 })
+  await search.click()
+  await expect(panel.getByRole('status')).toHaveText('Analysis complete', { timeout: 30_000 })
+  await page.locator('.game-side-panel-group').filter({ has: page.locator('.record-panel') }).getByRole('button', { name: 'Close panel', exact: true }).click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(panel).toBeVisible()
+  expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('draft-mobile.png') })
+  await panel.getByRole('button', { name: 'Add moves' }).first().click()
+  const submit = page.getByRole('button', { name: 'Submit Moves', exact: true })
+  await expect(submit).toBeEnabled()
+  await expect(submit).toBeInViewport({ ratio: 1 })
+  expect((await state(request, backendURL, room.id)).room.version).toBe(0)
+  await submit.click()
+  await expect.poll(async () => (await state(request, backendURL, room.id)).room.version).toBe(1)
+  const saved = (await state(request, backendURL, room.id)).room.document
+  expect(saved.actions).toHaveLength(1)
+  expect(saved.actions[0].action.moves).toMatchObject([{ from: { l: 2 } }, { from: { l: 0 } }])
+  expect(saved.annotations).toEqual([])
+})
 
 test('keeps analysis local and shares complete lines or single actions atomically with server authorship', async ({ page, browser, request, backendURL }, testInfo) => {
   let holdAck = false
@@ -71,7 +114,7 @@ test('keeps analysis local and shares complete lines or single actions atomicall
   page.on('pageerror', error => errors.push(error.message))
   observer.on('pageerror', error => errors.push(error.message))
   let observerDownloads = 0
-  observer.on('request', request => { if (request.url().endsWith('/kairos.wasm')) observerDownloads++ })
+  observer.on('request', request => { if (new URL(request.url()).pathname.endsWith('/kairos.wasm')) observerDownloads++ })
   try {
     await openStudy(page, backendURL, created.room.id, created.user.id)
     await openStudy(observer, backendURL, created.room.id, joined.user.id)

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
+import { configureTimedAnalysis } from './fixtures/analysis'
 
 test.setTimeout(60_000)
 
@@ -27,6 +28,7 @@ async function createStudy(page: Page, source?: string) {
   await item.getByRole('button', { name: 'Left', exact: true }).click()
   const panel = page.locator('.engine-panel')
   await expect(panel).toBeVisible()
+  await configureTimedAnalysis(panel)
   return panel
 }
 
@@ -36,6 +38,223 @@ async function savedStudy(page: Page) {
     return { study, cursor: JSON.parse(localStorage.getItem('5dcol.studyWorkspaces')!).workspaces[study.id].recordCursor }
   })
 }
+
+test('completes a turn in the draft, preserving move order and individual undo', async ({ page }, testInfo) => {
+  const source = readFileSync(join(__dirname, '../test/fixtures/records/engine-multi-board.5dpgn'), 'utf8')
+  const panel = await createStudy(page, source)
+  await panel.locator('.engine-search-mode').selectOption('depth')
+  await panel.locator('.engine-settings input').fill('2')
+  await panel.getByRole('button', { name: 'Analysis settings', exact: true }).click()
+  const before = await savedStudy(page)
+  const canvas = page.locator('.game > canvas')
+  const submit = page.getByRole('button', { name: 'Submit Moves', exact: true })
+  const undo = page.getByRole('button', { name: 'Undo Move', exact: true })
+  // Play (2T1)Ka2 before the move on 0L.
+  await canvas.click({ position: { x: 602, y: 773 } })
+  await canvas.click({ position: { x: 602, y: 723 } })
+  const search = panel.getByRole('button', { name: 'Find remaining moves' })
+  await expect(search).toBeVisible({ timeout: 3000 })
+  await search.click()
+  await expect(panel.getByRole('status')).toHaveText('Analysis complete', { timeout: 30_000 })
+  const move = panel.locator('.engine-pv-action').first()
+  await expect(move).toContainText('(0T1)')
+  await expect(move).not.toContainText('(2T1)')
+  await expect(panel.getByRole('button', { name: 'Save full line as a branch' })).toHaveCount(0)
+  await move.click()
+  await expect(panel.locator('.engine-preview-bar')).toBeVisible()
+  await expect(submit).toBeDisabled()
+  await page.screenshot({ path: testInfo.outputPath('draft-preview.png') })
+  const add = panel.getByRole('button', { name: 'Add moves' }).first()
+  await add.click()
+  await expect(submit).toBeEnabled()
+  await expect(panel.locator('.engine-preview-bar')).toHaveCount(0)
+  await expect(search).toHaveCount(0)
+  expect(await savedStudy(page)).toMatchObject({
+    cursor: before.cursor,
+    study: { actions: [], annotations: [], branches: before.study.branches },
+  })
+  await undo.click()
+  await expect(undo).toBeEnabled()
+  await expect(submit).toBeDisabled()
+  await search.click()
+  await expect(panel.getByRole('status')).toHaveText('Analysis complete')
+  await add.click()
+  await submit.click()
+  await expect.poll(async () => (await savedStudy(page)).study.actions.length).toBe(1)
+  const { study } = await savedStudy(page)
+  expect(study.actions[0].action.moves).toMatchObject([
+    { from: { l: 2, x: 0, y: 3 }, to: { l: 2, x: 0, y: 2 } },
+    { from: { l: 0 } },
+  ])
+})
+
+test('keeps the analysis header stable and styles candidate actions like the record', async ({ page }, testInfo) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  const panel = await createStudy(page, '[Board "Standard"]\n1w. e4\n*')
+  await panel.locator('.engine-search-mode').selectOption('depth')
+  await panel.locator('.engine-settings input').fill('4')
+  await panel.getByRole('button', { name: 'Analysis settings', exact: true }).click()
+  await panel.getByRole('button', { name: 'Start analysis', exact: true }).click()
+  await expect(panel.getByRole('status')).toHaveText('Analysis complete', { timeout: 30_000 })
+  const candidate = panel.locator('.engine-candidate').first()
+  const actions = candidate.locator('.engine-pv-action')
+  await expect(actions.first()).toHaveText(/^1b\./)
+  await expect(actions.nth(1)).toHaveText(/^2w\./)
+  const white = page.locator('.record-row--white').first()
+  const palette = await white.evaluate(element => {
+    const sample = document.createElement('span')
+    sample.style.background = 'var(--record-black-bg)'
+    sample.style.color = 'var(--record-black-text)'
+    element.appendChild(sample)
+    const colors = {
+      black: { background: getComputedStyle(sample).backgroundColor, text: getComputedStyle(sample).color },
+      white: { background: getComputedStyle(element).backgroundColor, text: getComputedStyle(element).color },
+    }
+    sample.remove()
+    return colors
+  })
+  await expect(actions.first()).toHaveCSS('background-color', palette.black.background)
+  await expect(actions.first()).toHaveCSS('color', palette.black.text)
+  await expect(actions.nth(1)).toHaveCSS('background-color', palette.white.background)
+  await expect(actions.nth(1)).toHaveCSS('color', palette.white.text)
+
+  const group = page.locator('.game-side-panel-group').filter({ has: panel })
+  for (const width of [400, 320, 280]) {
+    const handle = group.locator('.game-side-panel-group-width-resize-handle')
+    const box = (await handle.boundingBox())!
+    const current = (await group.boundingBox())!.width
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2 + width - current, box.y + box.height / 2)
+    await page.mouse.up()
+    await expect.poll(async () => Math.round((await group.boundingBox())!.width)).toBe(width)
+    const layout = await panel.evaluate(element => {
+      const toolbar = element.querySelector<HTMLElement>('.engine-toolbar')!
+      const score = element.querySelector<HTMLElement>('.engine-main-score')!
+      const stats = element.querySelector<HTMLElement>('.engine-stats')!
+      const name = element.querySelector<HTMLElement>('.engine-name')!
+      const samples = [
+        ['cp 0', 'Depth 1/10'],
+        ['cp -52', 'Depth 5/10 · 3.6万 n/s'],
+        ['cp +12345', 'Depth 10/10 · 999.9M n/s'],
+        ['>= cp -123456', 'Depth 64/64 · 999.9M n/s'],
+      ]
+      const original = [score.textContent, stats.textContent]
+      const measurements = samples.map(([value, progress]) => {
+        score.textContent = value!
+        stats.textContent = progress!
+        const buttons = [...toolbar.querySelectorAll<HTMLElement>('.game-button')].map(button => button.getBoundingClientRect())
+        return {
+          toolbarHeight: toolbar.getBoundingClientRect().height,
+          statsHeight: stats.getBoundingClientRect().height,
+          statsWidth: stats.clientWidth,
+          statsScrollWidth: stats.scrollWidth,
+          statsTop: stats.getBoundingClientRect().top,
+          nameLeft: name.getBoundingClientRect().left,
+          buttons: buttons.map(button => [button.x, button.y]),
+          separateStats: stats.getBoundingClientRect().top >= Math.max(...buttons.map(button => button.bottom), score.getBoundingClientRect().bottom),
+          fits: element.scrollWidth <= element.clientWidth,
+        }
+      })
+      score.textContent = original[0]!
+      stats.textContent = original[1]!
+      return measurements
+    })
+    expect(layout.every(sample => sample.separateStats && sample.fits && sample.statsScrollWidth <= sample.statsWidth)).toBe(true)
+    expect(new Set(layout.map(sample => JSON.stringify([sample.toolbarHeight, sample.statsHeight, sample.statsTop, sample.nameLeft, sample.buttons]))).size).toBe(1)
+    await page.screenshot({ path: testInfo.outputPath(`engine-header-${width}.png`) })
+  }
+
+  await actions.first().click()
+  await expect(actions.first()).toHaveClass(/engine-pv-action--current/)
+  await expect(page.locator('.engine-preview-notice')).toContainText('Preview 1/')
+  await expect(actions.first()).toHaveCSS('background-color', palette.black.background)
+  await page.locator('.game-side-panel-group').filter({ has: page.locator('.record-panel') }).getByRole('button', { name: 'Close panel', exact: true }).click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(panel).toBeVisible()
+  await actions.first().click()
+  expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth && element.getBoundingClientRect().right <= innerWidth)).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('engine-blocks-mobile.png') })
+  expect(errors).toEqual([])
+})
+
+test('browses candidates without changing the saved tree or cursor, then deepens using the same runtime', async ({ page }, testInfo) => {
+  const errors: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  let downloads = 0
+  page.on('request', request => { if (new URL(request.url()).pathname.endsWith('/kairos.wasm')) downloads++ })
+  const panel = await createStudy(page)
+  await panel.locator('.engine-search-mode').selectOption('depth')
+  await panel.locator('.engine-settings input').fill('4')
+  await panel.getByRole('button', { name: 'Analysis settings', exact: true }).click()
+  await expect(panel.locator('.engine-settings')).toHaveCount(0)
+  const before = await savedStudy(page)
+  await panel.getByRole('button', { name: 'Start analysis', exact: true }).click()
+  await expect(panel.getByRole('status')).toHaveText('Analysis complete', { timeout: 30_000 })
+  const candidate = panel.locator('.engine-candidate').first()
+  await expect(candidate.locator('.engine-pv-action').first()).not.toContainText('g1f3')
+  const book = panel.locator('.engine-book')
+  await book.locator('summary').click()
+  const score = await panel.locator('.engine-main-score').textContent()
+  await expect(book.locator('.engine-book-move')).toHaveCount(3)
+  await expect(book.locator('.engine-book-move').first()).toContainText('Nf3')
+  await book.locator('.engine-book-move').first().click()
+  await expect(page.locator('.engine-preview-notice')).toContainText('Preview 1/1')
+  await expect(panel.locator('.engine-main-score')).toHaveText(score!)
+  expect(await savedStudy(page)).toEqual(before)
+  await page.screenshot({ path: testInfo.outputPath('engine-opening.png') })
+  await book.locator('.engine-book-move').first().click()
+  await expect(page.locator('.engine-preview-notice')).toHaveCount(0)
+  await book.locator('summary').click()
+  await candidate.getByRole('button', { name: 'Expand or collapse candidate line', exact: true }).click()
+  const canvasBefore = await page.locator('.game > canvas').screenshot()
+  await candidate.locator('.engine-pv-action').first().click()
+  await expect(page.locator('.engine-preview-notice')).toContainText('Preview 1/')
+  await expect(page.getByRole('button', { name: 'Submit Moves', exact: true })).toBeDisabled()
+  await panel.getByRole('button', { name: 'Next preview action', exact: true }).click()
+  await expect(page.locator('.engine-preview-notice')).toContainText('Preview 2/')
+  expect(await savedStudy(page)).toEqual(before)
+  expect(await page.locator('.game > canvas').screenshot()).not.toEqual(canvasBefore)
+  expect(downloads).toBe(1)
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: testInfo.outputPath('engine-candidate-preview.png') })
+  await panel.getByRole('button', { name: 'Exit candidate preview', exact: true }).click()
+  await expect(page.locator('.engine-preview-notice')).toHaveCount(0)
+  expect(await savedStudy(page)).toEqual(before)
+  await panel.getByRole('button', { name: 'Go deeper', exact: true }).click()
+  await expect(panel.getByRole('status')).toHaveText('Analysis complete', { timeout: 35_000 })
+  await expect(panel.locator('.engine-stats')).toContainText('/6')
+  expect(downloads).toBe(1)
+  await page.screenshot({ path: testInfo.outputPath('engine-compact-desktop.png') })
+  await page.locator('.record-panel').getByRole('button', { name: 'Analyse this branch', exact: true }).click()
+  await expect(panel.locator('.engine-batch')).toHaveAttribute('open', '')
+  await expect(panel.locator('.engine-curve-point')).toHaveCount(1)
+  expect(await savedStudy(page)).toEqual(before)
+  expect(errors).toEqual([])
+})
+
+test('requests analysis of a side branch without moving the record cursor and can reopen the record independently', async ({ page }, testInfo) => {
+  const panel = await createStudy(page, '[Board "Standard"]\n1w. e4\n(1b. e6\n2w. Nf3)\n1b. e5\n*')
+  const before = await savedStudy(page)
+  const side = before.study.branches.find((branch: { id: string }) => branch.id !== before.study.rootBranchId)
+  const block = page.locator('.record-panel [data-record-branch-line-id]').first()
+  await block.locator('.record-branch-rail').first().click()
+  await block.locator('.record-branch-toolbar').first().getByRole('button', { name: 'Analyse this branch', exact: true }).click()
+  await expect(panel.locator('.engine-batch')).toHaveAttribute('open', '')
+  await expect(panel.locator('.engine-curve-point')).toHaveCount(side.actionIds.length + 1)
+  expect(await savedStudy(page)).toEqual(before)
+  await page.screenshot({ path: testInfo.outputPath('engine-requested-branch.png') })
+  await panel.locator('.engine-curve-point').nth(1).click()
+  await expect.poll(async () => (await savedStudy(page)).cursor.recordLineId).not.toBe(before.cursor.recordLineId)
+  const selected = await savedStudy(page)
+  expect(selected.study.actions).toEqual(before.study.actions)
+  await page.locator('.game-side-panel-group').filter({ has: page.locator('.record-panel') }).getByRole('button', { name: 'Close panel', exact: true }).click()
+  await expect(panel).toBeVisible()
+  await panel.getByTitle('Locate in record', { exact: true }).click()
+  await expect(page.locator('.record-panel')).toBeVisible()
+  expect((await savedStudy(page)).cursor).toEqual(selected.cursor)
+})
 
 async function purplePixels(page: Page, png: Buffer) {
   return page.evaluate(async base64 => {
@@ -59,11 +278,11 @@ test('analyses a local study, previews moves and restores results after undoing 
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   let engineDownloads = 0
-  page.on('request', request => { if (request.url().endsWith('/kairos.wasm')) engineDownloads++ })
+  page.on('request', request => { if (new URL(request.url()).pathname.endsWith('/kairos.wasm')) engineDownloads++ })
   const panel = await createStudy(page)
   expect(engineDownloads).toBe(0)
   await panel.locator('input[type=number]').fill('0.5')
-  await panel.locator('select').selectOption('2')
+  await panel.locator('.engine-lines-select').selectOption('2')
   await panel.getByRole('button', { name: 'Start analysis', exact: true }).click()
   await expect(panel.getByRole('status')).toHaveText('Analysis complete', { timeout: 30_000 })
   await expect(panel.locator('.engine-candidate').first()).toBeVisible()
@@ -142,12 +361,12 @@ test('keeps preview enabled for consecutive engine actions and falls back when f
   }
   await page.screenshot({ path: testInfo.outputPath('analysis-continuous-preview.png') })
 
-  await panel.locator('select').selectOption('2')
+  await panel.locator('.engine-lines-select').selectOption('2')
   await expect(panel.getByRole('status')).toHaveText('Analysis complete', { timeout: 30_000 })
   const otherPreview = panel.locator('.engine-candidate').nth(1).getByRole('button', { name: 'Preview action', exact: true })
   await otherPreview.click()
   await expect(otherPreview).toHaveAttribute('aria-pressed', 'true')
-  await panel.locator('select').selectOption('1')
+  await panel.locator('.engine-lines-select').selectOption('1')
   await expect(panel.getByRole('status')).toHaveText('Analysis complete', { timeout: 30_000 })
   await expect(preview).toHaveAttribute('aria-pressed', 'true')
 
@@ -163,7 +382,7 @@ test('keeps preview enabled for consecutive engine actions and falls back when f
 
 test('saves and jumps to the first action, then reuses an identical branch', async ({ page }, testInfo) => {
   let engineDownloads = 0
-  page.on('request', request => { if (request.url().endsWith('/kairos.wasm')) engineDownloads++ })
+  page.on('request', request => { if (new URL(request.url()).pathname.endsWith('/kairos.wasm')) engineDownloads++ })
   const panel = await createStudy(page)
   const number = panel.locator('input[type=number]')
   await expect(number).toHaveCSS('appearance', 'textfield')
@@ -315,10 +534,10 @@ test('inserts a branch when the current continuation differs and preserves all e
 
 test('restores cached analysis and preview preferences across panel tabs and page reloads without another engine download', async ({ page }, testInfo) => {
   let engineDownloads = 0
-  page.on('request', request => { if (request.url().endsWith('/kairos.wasm')) engineDownloads++ })
+  page.on('request', request => { if (new URL(request.url()).pathname.endsWith('/kairos.wasm')) engineDownloads++ })
   const panel = await createStudy(page)
   await panel.locator('input[type=number]').fill('0.25')
-  await panel.locator('select').selectOption('2')
+  await panel.locator('.engine-lines-select').selectOption('2')
   await panel.getByRole('button', { name: 'Start analysis', exact: true }).click()
   await expect(panel.getByRole('status')).toHaveText('Analysis complete', { timeout: 30_000 })
   const result = await panel.locator('.engine-candidate').first().innerText()
@@ -365,7 +584,7 @@ test('restores cached analysis and preview preferences across panel tabs and pag
 test('can cancel during engine loading and start a new search', async ({ page }) => {
   const panel = await createStudy(page)
   let release: (() => void) | undefined
-  await page.route('**/assets/engines/kairos/kairos.wasm', async route => {
+  await page.route(url => url.pathname.endsWith('/assets/engines/kairos/kairos.wasm'), async route => {
     await new Promise<void>(resolve => { release = resolve })
     await route.abort().catch(error => { if (!String(error).includes('already handled')) throw error })
   })
@@ -381,7 +600,7 @@ test('can cancel during engine loading and start a new search', async ({ page })
 
 test('recovers from a failed engine download without a page reload', async ({ page }) => {
   const panel = await createStudy(page)
-  await page.route('**/assets/engines/kairos/kairos.wasm', route => route.abort())
+  await page.route(url => url.pathname.endsWith('/assets/engines/kairos/kairos.wasm'), route => route.abort())
   await panel.getByRole('button', { name: 'Start analysis', exact: true }).click()
   await expect(panel.getByRole('status')).toHaveText('Analysis failed')
   await expect(panel.getByRole('alert')).toContainText('Could not load the engine.')

@@ -10,7 +10,7 @@ async function enter(page: Page) {
   if (await loading.isVisible()) await loading.getByRole('button').click({ timeout: 30_000 })
 }
 
-async function createGame(page: Page, human: 'White' | 'Black', source?: string, screenshot?: string) {
+async function createGame(page: Page, human: 'White' | 'Black', source?: string, screenshot?: string, fixed = false) {
   await page.addInitScript(() => {
     if (sessionStorage.getItem('engine-versus-seeded')) return
     sessionStorage.setItem('engine-versus-seeded', '1')
@@ -26,8 +26,15 @@ async function createGame(page: Page, human: 'White' | 'Black', source?: string,
   await settings.getByText('Engine', { exact: true }).first().click()
   await expect(settings.getByText('Engine', { exact: true })).toHaveCount(2)
   await settings.getByText(human, { exact: true }).click()
-  await settings.locator('select').selectOption('2')
-  await settings.locator('input[type=number]').fill('0.25')
+  await settings.getByRole('combobox', { name: 'Skill level' }).selectOption('2')
+  await expect(settings.locator('input[type=number]')).toHaveCount(0)
+  if (fixed) {
+    await settings.locator('.opponent-advanced > summary').click()
+    await settings.getByRole('combobox', { name: 'Time management' }).selectOption('fixed')
+    await settings.locator('input[type=number]').fill('0.25')
+    await settings.getByTitle('Opening book', { exact: true }).click()
+    await expect(settings.getByRole('checkbox', { name: 'Opening book' })).not.toBeChecked()
+  }
   if (source) {
     await create.getByText('Import PGN/FEN', { exact: true }).click()
     await create.locator('textarea').fill(source)
@@ -69,11 +76,50 @@ async function savedGame(page: Page) {
   })
 }
 
+test('keeps fixed thinking time and opening book controls in advanced settings', async ({ page }, testInfo) => {
+  const panel = await createGame(page, 'White', undefined, testInfo.outputPath('engine-versus-advanced.png'), true)
+  await expect(panel.getByRole('status')).toHaveText('Your turn')
+  expect((await savedGame(page)).opponent).toMatchObject({ timeMode: 'fixed', movetime: 250, book: false })
+})
+
+test('updates a pinned opponent only on request and preserves the paused game', async ({ page }, testInfo) => {
+  const panel = await createGame(page, 'Black')
+  await expect(panel.getByRole('status')).toHaveText('Your turn', { timeout: 30_000 })
+  await panel.getByRole('button', { name: 'Pause engine' }).click()
+  const before = await savedGame(page)
+  expect(before.actions).toHaveLength(1)
+  expect(before.opponent.paused).toBe(true)
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('seeded-old-build')) return
+    sessionStorage.setItem('seeded-old-build', '1')
+    const key = '5dcol.localVersusGames'
+    const saved = JSON.parse(localStorage.getItem(key)!)
+    saved.games[0].opponent.build = 'previous-build'
+    localStorage.setItem(key, JSON.stringify(saved))
+  })
+  await page.reload()
+  await enter(page)
+  await expect(panel.getByRole('alert')).toHaveText('The saved engine version is unavailable.')
+  expect((await savedGame(page)).opponent.build).toBe('previous-build')
+  const upgrade = panel.getByRole('button', { name: /^Use Kairos / })
+  await expect(upgrade).toBeVisible()
+  await panel.screenshot({ path: testInfo.outputPath('upgrade-opponent.png') })
+  await upgrade.click()
+  await expect(panel.getByRole('status')).toHaveText('Engine paused')
+  await expect(upgrade).toHaveCount(0)
+  expect(await savedGame(page)).toEqual(before)
+  await page.reload()
+  await enter(page)
+  await expect(panel.getByRole('status')).toHaveText('Engine paused')
+  await expect(upgrade).toHaveCount(0)
+  expect(await savedGame(page)).toEqual(before)
+})
+
 test('pauses loading, persists the pause, then restores the correct human turn without replaying it', async ({ page }, testInfo) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   let release: (() => void) | undefined
-  await page.route('**/assets/engines/kairos/kairos.wasm', async route => {
+  await page.route(url => url.pathname.endsWith('/assets/engines/kairos/kairos.wasm'), async route => {
     await new Promise<void>(resolve => { release = resolve })
     await route.abort().catch(error => { if (!String(error).includes('already handled')) throw error })
   })
@@ -95,12 +141,12 @@ test('pauses loading, persists the pause, then restores the correct human turn w
   const state = await savedGame(page)
   expect(state.player).toBe(1)
   expect(state.pendingMoves).toEqual([])
-  expect(state.opponent).toMatchObject({ type: 'engine', provider: 'kairos-wasm', player: 0, skillLevel: 2, movetime: 250, paused: false })
+  expect(state.opponent).toMatchObject({ type: 'engine', provider: 'kairos-wasm', player: 0, skillLevel: 2, timeMode: 'automatic', book: true, paused: false })
   await page.screenshot({ path: testInfo.outputPath('engine-versus-desktop.png') })
   expect(await boardPixels(page)).toBeGreaterThan(1000)
 
   let downloads = 0
-  page.on('request', request => { if (request.url().endsWith('/kairos.wasm')) downloads++ })
+  page.on('request', request => { if (new URL(request.url()).pathname.endsWith('/kairos.wasm')) downloads++ })
   await page.reload()
   await enter(page)
   await expect(panel.getByRole('status')).toHaveText('Your turn')
@@ -131,7 +177,7 @@ test('replies after a human submission even when the engine panel is closed', as
 })
 
 test('offers retry and manual takeover after an engine download failure', async ({ page }) => {
-  await page.route('**/assets/engines/kairos/kairos.wasm', route => route.abort())
+  await page.route(url => url.pathname.endsWith('/assets/engines/kairos/kairos.wasm'), route => route.abort())
   const panel = await createGame(page, 'Black')
   await expect(panel.getByRole('status')).toHaveText('Engine turn failed')
   await expect(panel.getByRole('alert')).toContainText('Could not load the engine.')

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
+import { configureTimedAnalysis } from './fixtures/analysis'
 
 test.setTimeout(90_000)
 
@@ -17,6 +18,7 @@ async function openEngine(page: Page) {
   if (await minimap.count()) await minimap.getByRole('button', { name: 'Close panel', exact: true }).click()
   const panel = page.locator('.engine-panel')
   await expect(panel).toBeVisible()
+  await configureTimedAnalysis(panel, '0.25')
   return panel
 }
 
@@ -54,7 +56,7 @@ test('analyses a branch without editing it, navigates the curve and restores cac
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   let downloads = 0
-  page.on('request', request => { if (request.url().endsWith('/kairos.wasm')) downloads++ })
+  page.on('request', request => { if (new URL(request.url()).pathname.endsWith('/kairos.wasm')) downloads++ })
   let panel = await createStudy(page)
   const before = await state(page)
   await panel.getByRole('button', { name: 'Start analysis', exact: true }).click()
@@ -66,7 +68,7 @@ test('analyses a branch without editing it, navigates the curve and restores cac
   await expect(panel.locator('.engine-batch-status')).toContainText('1 cached')
   await panel.getByRole('button', { name: 'Analyse branch range', exact: true }).click()
   await expect(panel.locator('.engine-batch-status')).toContainText('Complete: 5/5', { timeout: 45_000 })
-  expect(downloads).toBe(5)
+  expect(downloads).toBe(2)
   expect(await state(page)).toEqual(before)
   await expect(panel.locator('.engine-curve-line')).not.toHaveAttribute('d', '')
   await page.screenshot({ path: testInfo.outputPath('branch-analysis-desktop.png') })
@@ -80,7 +82,7 @@ test('analyses a branch without editing it, navigates the curve and restores cac
   await expect(points.nth(2)).toBeFocused()
   await page.keyboard.press('Enter')
   await expect.poll(async () => (await state(page)).cursor.recordActionIndex).toBe(2)
-  expect(downloads).toBe(5)
+  expect(downloads).toBe(2)
   await page.getByRole('button', { name: 'Flip view', exact: true }).click()
   await expect(points).toHaveCount(5)
   await expect(panel.locator('.engine-batch-status')).toContainText('Complete: 5/5')
@@ -91,7 +93,7 @@ test('analyses a branch without editing it, navigates the curve and restores cac
   await expect(panel).toBeVisible()
   await panel.locator('.engine-batch > summary').click()
   await expect(panel.locator('.engine-batch-status')).toContainText('5 cached')
-  expect(downloads).toBe(5)
+  expect(downloads).toBe(2)
   expect((await state(page)).actions).toEqual(before.actions)
   expect((await state(page)).annotations).toEqual(before.annotations)
   await page.locator('.game-side-panel-stack--right').getByRole('button', { name: 'Close panel', exact: true }).click()
@@ -105,7 +107,7 @@ test('analyses a branch without editing it, navigates the curve and restores cac
 
 test('can stop loading, resume completed positions and enforce the range budget', async ({ page }) => {
   let release: (() => void) | undefined
-  await page.route('**/assets/engines/kairos/kairos.wasm', async route => {
+  await page.route(url => url.pathname.endsWith('/assets/engines/kairos/kairos.wasm'), async route => {
     await new Promise<void>(resolve => { release = resolve })
     await route.abort().catch(() => {})
   })
@@ -131,7 +133,7 @@ test('can stop loading, resume completed positions and enforce the range budget'
 
 test('pending moves stop a branch task and undo does not silently resume it', async ({ page }) => {
   let release: (() => void) | undefined
-  await page.route('**/assets/engines/kairos/kairos.wasm', async route => {
+  await page.route(url => url.pathname.endsWith('/assets/engines/kairos/kairos.wasm'), async route => {
     await new Promise<void>(resolve => { release = resolve })
     await route.abort().catch(() => {})
   })
@@ -161,7 +163,7 @@ test('pending moves stop a branch task and undo does not silently resume it', as
 test('closing the panel cancels a pending branch search and does not restart it on reopening', async ({ page }) => {
   let release: (() => void) | undefined
   let downloads = 0
-  await page.route('**/assets/engines/kairos/kairos.wasm', async route => {
+  await page.route(url => url.pathname.endsWith('/assets/engines/kairos/kairos.wasm'), async route => {
     downloads++
     await new Promise<void>(resolve => { release = resolve })
     await route.abort().catch(() => {})
