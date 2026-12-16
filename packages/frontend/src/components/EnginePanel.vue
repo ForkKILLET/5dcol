@@ -282,6 +282,19 @@ function switchCandidate(direction: number) {
   const row = rows.value[rows.value.findIndex(item => item.id === viewedId.value) + direction]
   if (row) browse(row.candidate, Math.min(browsing.value.offset, row.candidate.actions.length))
 }
+function scrollCompactMoves(event: WheelEvent) {
+  // Preserve native horizontal gestures and let the results scroll at either end.
+  if (event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY) return
+  const strip = event.currentTarget as HTMLElement
+  const remaining = event.deltaY > 0 ? strip.scrollWidth - strip.clientWidth - strip.scrollLeft : strip.scrollLeft
+  if (remaining < 1) return
+  const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? strip.clientWidth
+    : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1
+  event.preventDefault()
+  event.stopPropagation()
+  strip.scrollLeft += event.deltaY * unit
+}
+
 function toggleExpanded(row: CandidateRow & { open: boolean }) {
   if (row.open) {
     expanded.value.delete(row.id)
@@ -426,7 +439,8 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
           ><GameIcon :name="row.open ? 'chevron-up' : 'chevron-down'" /></GameButton>
         </div>
         <span v-if="row.retained" class="engine-retained-label">{{ t('engine.retained') }}</span>
-        <div class="engine-moves" @keydown.left.prevent="stepPreview(-1)" @keydown.right.prevent="stepPreview(1)">
+        <div class="engine-moves" @wheel="!row.open && scrollCompactMoves($event)"
+          @keydown.left.prevent="stepPreview(-1)" @keydown.right.prevent="stepPreview(1)">
           <template v-for="(_, index) in row.candidate.notation.length + 1" :key="index">
             <button v-if="row.open" type="button" class="engine-cursor"
               :class="{ 'engine-cursor--current': viewedId === row.id && browsing?.offset === index }"
@@ -520,7 +534,6 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
 .engine-options .game-toggle { font-size: inherit; }
 .engine-seconds { white-space: nowrap; }
 .engine-candidate { padding: 6px 3px; border-top: 1px solid var(--button-border-color); }
-.engine-hover { background: color-mix(in srgb, var(--button-text-color) 7%, transparent); }
 .engine-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .engine-score { font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .engine-candidate-depth { flex: none; margin-right: auto; white-space: nowrap; }
@@ -528,9 +541,9 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
 .engine-retained-label { font-size: 13px; grid-column: 1 / -1; }
 .engine-refresh { color: var(--pv-color); }
 .engine-arrow { display: grid; place-items: center; padding: 0; border: none; width: 18px; flex: none; height: 22px; background: none; cursor: pointer; }
-.engine-arrow::before { content: ''; width: 9px; height: 9px; border: 2px solid var(--pv-color); border-radius: 50%; transition: transform 120ms; }
+.engine-arrow::before { content: ''; width: 9px; height: 9px; border: 2px solid var(--pv-color); border-radius: 50%; }
 .engine-arrow[aria-pressed=true]::before { background: var(--pv-color); }
-.engine-hover .engine-arrow::before { transform: scale(1.18); }
+.engine-hover .engine-arrow[aria-pressed=false]::before { background: color-mix(in srgb, var(--pv-color) 35%, transparent); }
 .engine-moves { min-width: 0; display: flex; flex-direction: column; font-family: var(--latin-serif-font); line-height: 1.35; margin-right: 22px; }
 .engine-pv-action { box-sizing: border-box; padding: 4px var(--button-content-gap); border-radius: 8px; text-align: left; overflow-wrap: anywhere; max-width: 100%; }
 .engine-pv-action--white { background: var(--record-white-bg); color: var(--record-white-text); }
