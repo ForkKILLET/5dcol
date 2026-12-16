@@ -43,6 +43,25 @@ UI details may continue to be refined.
 - Sound, settings persistence, touch-friendly controls, and a main-menu
   animation.
 
+## Kairos
+
+In **Versus > Local > Create**, select **Engine** as the opponent, then choose
+your color and difficulty. Time management is automatic by default. Advanced
+settings let you set a fixed time per turn or turn off the opening book.
+
+In a local or online **Study**, add the **Engine** panel and start analysis.
+Click an action to preview the line without moving the record cursor. You can
+insert the next complete action or save the full line as a branch. If you have
+played only part of a turn, **Find remaining moves** suggests a completion;
+**Add moves** leaves it pending until you submit. Branch analysis evaluates
+a selected range. Opening book weights are relative preferences, not scores.
+
+Kairos runs in a browser worker and requires HTTPS or localhost and WebAssembly
+SIMD. Search speed depends on your device. Analysis and previews stay local;
+in an online study, saving a line, inserting an action or submitting a turn
+edits the shared record. Saving analysis requires a server advertising
+`analysisSave` (5DCOL backend 0.3.0 or later).
+
 ## Packages
 
 - `@5dcol/core`: game-state model, rules, move generation, check detection,
