@@ -358,13 +358,24 @@ export const formatActions = (
   actions: readonly Action[],
   options: ExportOptions = {},
 ): FormattedAction[] => {
+  return formatContinuation(actions, {
+    multiverseCommitted: options.initialMultiverse ?? Multiverse.createInitial(), player: Player.W, actionIndex: 0,
+  }, options)
+}
+
+/** Format a continuation without replaying the history leading to its starting position. */
+export const formatContinuation = (
+  actions: readonly Action[],
+  state: Pick<GameState, 'multiverseCommitted' | 'player' | 'actionIndex'>,
+  options: ExportOptions = {},
+): FormattedAction[] => {
   const resolvedOptions = resolveExportOptions(options)
-  let multiverse = resolvedOptions.initialMultiverse ?? Multiverse.createInitial()
-  let player = Player.W
+  let multiverse = state.multiverseCommitted
+  let player = state.player
 
   return actions.map((action, actionIndex) => {
     const result = formatActionInContext(action, {
-      actionIndex,
+      actionIndex: state.actionIndex + actionIndex,
       markTerminalCheckmate: actionIndex === actions.length - 1,
       multiverse,
       options: resolvedOptions,

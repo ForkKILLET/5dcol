@@ -11,6 +11,15 @@ const e3: Action = {
 }
 
 describe('5DPGN action trees', () => {
+  it('formats continuations from the committed player and action index without replaying their prefix', () => {
+    const state = FiveDPGN.importGameState('1w. e3\n1b. e6\n2w. Nf3\n*')
+    const base = GameState.create(state.actions.slice(0, 1), [], state.initialMultiverse)
+    const options = { includeCheckMarkers: false }
+    expect(FiveDPGN.formatContinuation(state.actions.slice(1), base, options))
+      .toEqual(FiveDPGN.formatActions(state.actions, { ...options, initialMultiverse: state.initialMultiverse }).slice(1))
+    expect(FiveDPGN.formatContinuation(state.actions.slice(1), base, options)[0].player).toBe('b')
+  })
+
   it('imports the London study with time travel and nested branches', () => {
     const input = readFileSync(new URL('../../../test/fixtures/records/london.5dpgn', import.meta.url), 'utf8')
     const state = FiveDPGN.importGameState(input)
