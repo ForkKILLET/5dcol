@@ -4444,10 +4444,6 @@ watch([exportFormat, exportMode], () => {
         v-if="gameStarted"
         class="game-status-stack"
       >
-        <div v-if="enginePreview?.browsing" class="engine-preview-notice" role="status">
-          <span>{{ t('engine.previewStep', { index: enginePreview.offset, total: enginePreview.actions.length }) }}</span>
-          <GameButton shape="circle" size="tiny" :title="t('engine.exitPreview')" :aria-label="t('engine.exitPreview')" @click="exitEnginePreview"><GameIcon name="x" /></GameButton>
-        </div>
         <div
           v-if="onlineStatusText"
           class="online-status"
@@ -5357,7 +5353,6 @@ canvas {
   user-select: none;
 }
 
-.engine-preview-notice { display: flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; padding: 6px 10px; background: var(--button-fill-color); color: var(--button-text-color); border: 2px solid var(--button-border-color); border-radius: 4px; font-size: 16px; pointer-events: auto; }
 
 .game-status,
 .online-status {
