@@ -12,6 +12,8 @@ export const LocalOpponentSchema = z.discriminatedUnion('type', [
     player: z.union([z.literal(Player.W), z.literal(Player.B)]),
     skillLevel: z.number().int().min(1).max(8),
     movetime: z.number().int().min(250).max(10_000),
+    timeMode: z.enum(['automatic', 'fixed']).default('fixed'),
+    book: z.boolean().default(true),
     paused: z.boolean().default(false),
   }),
 ])
@@ -19,10 +21,11 @@ export const LocalOpponentSchema = z.discriminatedUnion('type', [
 export type LocalOpponent = z.infer<typeof LocalOpponentSchema>
 export type EngineOpponent = Extract<LocalOpponent, { type: 'engine' }>
 
-export function createEngineOpponent(player: Player, skillLevel: number, movetime: number): EngineOpponent {
-  const options = normalizeEngineOptions({ movetime, multiPV: 1, skillLevel })
+export function createEngineOpponent(player: Player, skillLevel: number, movetime?: number, book = true): EngineOpponent {
+  const options = normalizeEngineOptions({ movetime: movetime ?? 2_000, multiPV: 1, skillLevel })
   return {
     type: 'engine', provider: 'kairos-wasm', build: KAIROS_BUILD.sha256, player,
-    skillLevel: options.skillLevel!, movetime: options.movetime, paused: false,
+    skillLevel: options.skillLevel!, movetime: options.movetime,
+    timeMode: movetime === undefined ? 'automatic' : 'fixed', book, paused: false,
   }
 }

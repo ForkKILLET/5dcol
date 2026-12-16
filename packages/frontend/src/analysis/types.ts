@@ -1,18 +1,34 @@
-import type { Action, GameState, Player } from '@5dcol/core'
+import type { Action, GameState, Move, Player } from '@5dcol/core'
+
+export type EngineLimit =
+  | { type: 'automatic' }
+  | { type: 'depth', depth: number }
+  | { type: 'clock', timeLeft: number, increment: number, delay: number, delayPerTimeline: number }
 
 export interface EngineOptions {
+  /** Fixed search budget; ignored when a different limit is selected. */
   movetime: number
   multiPV: number
   skillLevel?: number
+  limit?: EngineLimit
+  book?: boolean
 }
 
 export function normalizeEngineOptions(options: EngineOptions): EngineOptions {
+  const millis = (value: number) => Math.min(86_400_000, Math.max(0, Number.isFinite(value) ? Math.round(value) : 0))
+  const limit = options.limit
   return {
-    movetime: Math.min(10_000, Math.max(250, Number.isFinite(options.movetime) ? Math.round(options.movetime) : 2_000)),
+    movetime: limit ? 2_000 : Math.min(10_000, Math.max(250, Number.isFinite(options.movetime) ? Math.round(options.movetime) : 2_000)),
     multiPV: Math.min(3, Math.max(1, Number.isFinite(options.multiPV) ? Math.round(options.multiPV) : 1)),
     ...(options.skillLevel === undefined ? {} : {
       skillLevel: Math.min(8, Math.max(1, Number.isFinite(options.skillLevel) ? Math.round(options.skillLevel) : 8)),
     }),
+    ...(limit ? { limit: limit.type === 'depth'
+      ? { type: 'depth' as const, depth: Math.min(64, Math.max(1, Number.isFinite(limit.depth) ? Math.round(limit.depth) : 12)) }
+      : limit.type === 'clock'
+        ? { type: 'clock' as const, timeLeft: millis(limit.timeLeft), increment: millis(limit.increment), delay: millis(limit.delay), delayPerTimeline: millis(limit.delayPerTimeline) }
+        : { type: 'automatic' as const } } : {}),
+    ...(options.book === undefined ? {} : { book: options.book === true }),
   }
 }
 
@@ -33,7 +49,14 @@ export interface EngineCandidate {
   truncated?: boolean
 }
 
+export interface OpeningInfo {
+  name: string | null
+  moves: { action: Action, notation: string, weight: number }[]
+}
+
 export interface EngineProgress {
+  /** Missing when not requested, null on lookup failure, empty moves outside theory. */
+  opening?: OpeningInfo | null
   depth?: number
   nodes?: number
   nps?: number
@@ -48,6 +71,8 @@ export interface EngineResult {
 
 export interface EngineRequest {
   state: GameState
+  draft?: Move[]
+  includeOpening?: boolean
   position: string
   options: EngineOptions
 }

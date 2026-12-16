@@ -18,6 +18,48 @@ function harness(id = crypto.randomUUID(), cache?: AnalysisCache) {
 afterEach(() => vi.useRealTimers())
 
 describe('AnalysisSession', () => {
+  it('requests a draft only explicitly and ignores late results after replacement or cancellation', async () => {
+    vi.useFakeTimers()
+    const h = harness()
+    const base = GameState.create()
+    const move = { from: { l: 0, t: 1, x: 4, y: 6 }, to: { l: 0, t: 1, x: 4, y: 4 } }
+    const first = GameState.create([], [move], base.initialMultiverse)
+    const other = GameState.create([], [{ ...move, to: { ...move.to, y: 5 } }], base.initialMultiverse)
+    h.session.setPosition(first)
+    h.session.analyseDraft()
+    await vi.waitFor(() => expect(h.pending).toHaveLength(1))
+    expect(h.pending[0].request.draft).toEqual([move])
+    expect(h.pending[0].request.state.pendingMoves).toEqual([])
+    expect(h.pending[0].request.state.multiverse).toBe(base.initialMultiverse)
+    expect(h.session.setPosition(other)).toBe(true)
+    h.pending[0].emit({ type: 'progress', progress: { depth: 99 } })
+    h.pending[0].resolve({ bestAction: null, candidates: [] })
+    await vi.runAllTimersAsync()
+    expect(h.pending).toHaveLength(1)
+    expect(h.snapshot.phase).toBe('paused')
+    expect(h.snapshot.progress.depth).toBeUndefined()
+    h.session.analyseDraft()
+    await vi.waitFor(() => expect(h.pending).toHaveLength(2))
+    h.session.cancelDraft()
+    h.pending[1].resolve({ bestAction: null, candidates: [] })
+    await vi.runAllTimersAsync()
+    expect(h.snapshot.phase).toBe('paused')
+    h.session.dispose()
+  })
+
+  it('does not restart depth analysis when only the fixed-time batch budget changes', async () => {
+    vi.useFakeTimers()
+    const h = harness()
+    h.session.setPosition(GameState.create())
+    h.session.setOptions({ movetime: 250, multiPV: 1, limit: { type: 'depth', depth: 4 } })
+    h.session.start()
+    await vi.waitFor(() => expect(h.provider.search).toHaveBeenCalledOnce())
+    const stops = vi.mocked(h.provider.stop).mock.calls.length
+    h.session.setOptions({ movetime: 5000, multiPV: 1, limit: { type: 'depth', depth: 4 } })
+    expect(h.provider.stop).toHaveBeenCalledTimes(stops)
+    expect(h.provider.search).toHaveBeenCalledOnce()
+    h.session.dispose()
+  })
   it('does not let followed cursor changes start another search without explicit consent', async () => {
     vi.useFakeTimers()
     const h = harness()
@@ -146,6 +188,8 @@ describe('AnalysisSession', () => {
     await vi.waitFor(() => expect(h.provider.search).toHaveBeenCalledOnce())
     const action = { moves: [{ from: { l: 0, t: 1, x: 4, y: 6 }, to: { l: 0, t: 1, x: 4, y: 4 } }] }
     const candidate = { rank: 1, depth: 5, score: null, actions: [action], notation: ['(0T1)e2e4'] }
+    const opening = { name: null, moves: [{ action, notation: 'e4', weight: 2 }] }
+    h.pending[0].emit({ type: 'progress', progress: { opening } })
     h.pending[0].emit({ type: 'progress', progress: { depth: 5, nodes: 123 } })
     h.pending[0].resolve({ bestAction: action, candidates: [candidate] })
     await Promise.resolve()
@@ -155,6 +199,7 @@ describe('AnalysisSession', () => {
     await vi.waitFor(() => expect(restored.snapshot.phase).toBe('complete'))
     expect(restored.snapshot.candidates).toEqual([candidate])
     expect(restored.snapshot.progress.nodes).toBe(123)
+    expect(restored.snapshot.progress.opening).toEqual(opening)
     expect(restored.provider.search).not.toHaveBeenCalled()
     restored.session.dispose()
   })

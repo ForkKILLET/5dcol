@@ -131,7 +131,7 @@ export class BatchAnalysisSession {
           if (search && !cached?.complete) {
             let entry: CachedAnalysis = { key, updatedAt: Date.now(), complete: false, result: { bestAction: null, candidates: [] }, progress: {} }
             this.active = entry
-            const result = await this.provider.search({ state, position: formatPosition(state), options }, event => {
+            const result = await this.provider.search({ state, position: formatPosition(state), options, includeOpening: true }, event => {
               if (!this.live(generation) || event.type !== 'progress') return
               const { candidate, ...stats } = event.progress
               const candidates = [...entry.result.candidates]

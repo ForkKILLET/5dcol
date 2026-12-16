@@ -1,4 +1,5 @@
-import { Board, GameState, Line, Multiverse, Pieces } from '@5dcol/core'
+import { Board, GameState, Line, Multiverse, Pieces, type Move } from '@5dcol/core'
+import { startsWithDraft } from './draft'
 import { z } from 'zod'
 import { normalizeEngineOptions, type EngineOptions, type EngineProgress, type EngineProvider, type EngineResult } from './types'
 
@@ -44,9 +45,11 @@ export async function analysisPositionKey(state: GameState): Promise<string> {
   return `${state.player}:${await key}`
 }
 
-export async function analysisCacheKey(state: GameState, provider: Pick<EngineProvider, 'id' | 'build'>, options: EngineOptions): Promise<string> {
+export async function analysisCacheKey(state: GameState, provider: Pick<EngineProvider, 'id' | 'build'>, options: EngineOptions, draft?: Move[]): Promise<string> {
   const normalized = normalizeEngineOptions(options)
-  return JSON.stringify([VERSION, provider.id, provider.build, await analysisPositionKey(state), normalized.movetime, normalized.multiPV, normalized.skillLevel ?? 8])
+  return JSON.stringify([VERSION, provider.id, provider.build, await analysisPositionKey(state),
+    normalized.limit ?? normalized.movetime, normalized.multiPV, normalized.skillLevel ?? 8, normalized.book ?? false,
+    ...(draft?.length ? [draft] : [])])
 }
 
 const CoordSchema = z.object({ l: z.number().int(), t: z.number().int().nonnegative(), x: z.number().int().nonnegative(), y: z.number().int().nonnegative() })
@@ -62,7 +65,13 @@ const CandidateSchema = z.object({
 const EntrySchema = z.object({
   key: z.string(), updatedAt: z.number(), complete: z.boolean(),
   result: z.object({ bestAction: ActionSchema.nullable(), candidates: z.array(CandidateSchema).min(1).max(3) }),
-  progress: z.object({ depth: z.number().optional(), nodes: z.number().optional(), nps: z.number().optional(), time: z.number().optional() }),
+  progress: z.object({
+    depth: z.number().optional(), nodes: z.number().optional(), nps: z.number().optional(), time: z.number().optional(),
+    opening: z.object({
+      name: z.string().nullable(),
+      moves: z.array(z.object({ action: ActionSchema, notation: z.string(), weight: z.number().int().positive() })),
+    }).nullish().catch(null),
+  }),
 })
 
 export interface CachedAnalysis {
@@ -141,7 +150,7 @@ export class AnalysisCache {
 
   constructor(private readonly store: AnalysisCacheStore = new IndexedDBAnalysisStore()) {}
 
-  async get(key: string, state: GameState): Promise<CachedAnalysis | null> {
+  async get(key: string, state: GameState, draft?: Move[]): Promise<CachedAnalysis | null> {
     const memory = this.memory.get(key)
     let value: unknown = memory?.entry
     if (!value) {
@@ -150,9 +159,17 @@ export class AnalysisCache {
     }
     const parsed = EntrySchema.safeParse(value)
     if (!parsed.success || parsed.data.key !== key) return null
+    if (!memory && parsed.data.progress.opening) {
+      try {
+        for (const move of parsed.data.progress.opening?.moves ?? []) GameState.applyLegalAction(state, move.action)
+      }
+      catch { parsed.data.progress.opening = null }
+    }
     try {
-      for (const candidate of memory ? [] : parsed.data.result.candidates) {
-        candidate.actions.reduce((current, action) => GameState.applyLegalAction(current, action), state)
+      for (const candidate of parsed.data.result.candidates) {
+        const first = candidate.actions[0]
+        if (draft && (first.moves.length <= draft.length || !startsWithDraft(first, draft))) return null
+        if (!memory) candidate.actions.reduce((current, action) => GameState.applyLegalAction(current, action), state)
       }
     }
     catch { return null }

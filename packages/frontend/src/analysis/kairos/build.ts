@@ -1,10 +1,10 @@
 export const KAIROS_BUILD = {
-  engine: 'b2c36c983684321e30ba480b1b6ac72aba47d2f2',
-  lab: '8a3e9931a182cff1039a9526cd941b2586e5eb5d',
-  sha256: '4649116fe38c6ce20fe927ef9e735f6c5659fec6a0b42d11c73d7efc74bafe61',
+  engine: '46539b029d986bd2683d2a8098bee699b853c3f4',
+  lab: 'e3e31c36b3a48ff1e69edab8510da3e04c621651',
+  sha256: 'f0bf7ff8de6b808eb890fdb48d68340e6f2d731e428777898906e32ecda22976',
   asset: 'assets/engines/kairos/kairos.wasm',
   sources: {
-    engine: '59a52d301c18d03360e5e40f4194a4053e55bdca8a383eb345577351cdcd6102',
-    lab: '2e596c51681a8d808959e62e34bd9327f6a6f5d445fe61c6fc4e706385a13276',
+    engine: '12c6f7e6730900ee5c118c2e38ece336facc5ad8ac735f377d15ff0557856cdc',
+    lab: 'eb15a98cf0b9d54851de55c05ff7494da83e3112e724cf36dc1b00055363212c',
   },
 } as const

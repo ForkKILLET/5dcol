@@ -7,6 +7,14 @@ import { curveValue, scoreText } from './score'
 const move = (x: number, y: number) => ({ moves: [{ from: { l: 0, t: 1, x, y: 6 }, to: { l: 0, t: 1, x, y } }] })
 
 describe('analysis branch snapshots', () => {
+  it('can select a branch for analysis without changing the document active line', () => {
+    const document = RecordDocument.create([move(4, 4)])
+    const branchId = document.addVariationAtActiveCursor([move(3, 4)], 0)!
+    const active = document.getActiveLine().id
+    const snapshot = getAnalysisBranch(document, GameState.create().initialMultiverse, branchId)
+    expect(snapshot.actions).toEqual([move(3, 4)])
+    expect(document.getActiveLine().id).toBe(active)
+  })
   it('retains ancestor history and stable positions without including a sibling continuation', () => {
     const document = RecordDocument.create([move(4, 4), move(3, 4)])
     const branch = document.addVariationAtActiveCursor([move(2, 4)], 1)!

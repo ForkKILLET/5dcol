@@ -37,7 +37,7 @@ describe('engine match turns', () => {
     await vi.runAllTimersAsync()
     h.session.setPosition({ ...state, actions: [...state.actions] }, 'room', true)
     expect(h.provider.search).toHaveBeenCalledOnce()
-    expect(h.pending[0].request.options).toEqual({ movetime: 500, multiPV: 1, skillLevel: 3 })
+    expect(h.pending[0].request.options).toEqual({ movetime: 500, multiPV: 1, skillLevel: 3, book: true })
     h.pending[0].resolve({ bestAction: e4, candidates: [] })
     await Promise.resolve()
     expect(h.apply).toHaveBeenCalledOnce()
@@ -154,5 +154,9 @@ describe('engine match turns', () => {
     expect(normalizeEngineOptions({ movetime: 1000, multiPV: 1, skillLevel: 99 }).skillLevel).toBe(8)
     expect(normalizeEngineOptions({ movetime: 1000, multiPV: 1, skillLevel: 0 }).skillLevel).toBe(1)
     expect(normalizeEngineOptions({ movetime: 1000, multiPV: 1 }).skillLevel).toBeUndefined()
+    const automatic = createEngineOpponent(Player.B, 4)
+    expect(automatic).toMatchObject({ timeMode: 'automatic', book: true })
+    const { timeMode, book, ...legacy } = config
+    expect(LocalOpponentSchema.parse(legacy)).toMatchObject({ timeMode: 'fixed', movetime: 1000 })
   })
 })

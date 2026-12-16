@@ -11,8 +11,8 @@ export interface AnalysisBranch {
   positions: StudyPosition[]
 }
 
-export function getAnalysisBranch(document: RecordDocument, initialMultiverse: Multiverse): AnalysisBranch {
-  const line = document.getActiveLine()
+export function getAnalysisBranch(document: RecordDocument, initialMultiverse: Multiverse, lineId?: number): AnalysisBranch {
+  const line = (lineId === undefined ? null : document.getLine(lineId)) ?? document.getActiveLine()
   return {
     id: line.branchId, initialMultiverse,
     prefix: document.getLinePrefixActions(line.id), actions: [...line.actions],

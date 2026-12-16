@@ -99,7 +99,10 @@ export class EngineMatchSession {
       const position = formatPosition(state)
       const result = await this.provider.search({
         state, position,
-        options: { movetime: this.opponent.movetime, multiPV: 1, skillLevel: this.opponent.skillLevel },
+        options: {
+          movetime: this.opponent.movetime, multiPV: 1, skillLevel: this.opponent.skillLevel, book: this.opponent.book,
+          ...(this.opponent.timeMode === 'automatic' ? { limit: { type: 'automatic' as const } } : {}),
+        },
       }, event => {
         if (!this.disposed && generation === this.generation && event.type === 'searching') this.emit('searching')
       })

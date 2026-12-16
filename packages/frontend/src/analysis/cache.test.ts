@@ -9,6 +9,18 @@ const entry = (key = 'position'): CachedAnalysis => ({
 })
 
 describe('5D analysis position keys', () => {
+  it('isolates full-turn searches from each ordered draft and rejects incompatible cached prefixes', async () => {
+    const base = GameState.create()
+    const key = (draft?: typeof e4.moves) => analysisCacheKey(base, { id: 'test', build: 'one' }, { movetime: 250, multiPV: 1 }, draft)
+    const a = e4.moves[0]
+    const b = { ...a, to: { ...a.to, y: 5 } }
+    expect(new Set(await Promise.all([key(), key([a]), key([b]), key([a, b]), key([b, a])])).size).toBe(5)
+    const cache = new AnalysisCache()
+    cache.remember(entry())
+    expect(await cache.get('position', base, [a])).toBeNull()
+    expect(await cache.get('position', base, [b])).toBeNull()
+  })
+
   it('ignores action paths, clocks, rendering metadata and storage offsets', async () => {
     const state = GameState.applyLegalAction(GameState.create(), e4)
     const equivalent = structuredClone(state)
@@ -45,10 +57,26 @@ describe('5D analysis position keys', () => {
     expect(await analysisCacheKey(state, { ...provider, build: 'two' }, options)).not.toBe(key)
     expect(await analysisCacheKey(state, provider, { ...options, multiPV: 2 })).not.toBe(key)
     expect(await analysisCacheKey(state, provider, { ...options, movetime: 2000 })).not.toBe(key)
+    expect(await analysisCacheKey(state, provider, { ...options, book: true })).not.toBe(key)
+    const depth = { ...options, limit: { type: 'depth' as const, depth: 10 } }
+    expect(await analysisCacheKey(state, provider, depth)).not.toBe(key)
+    expect(await analysisCacheKey(state, provider, { ...depth, movetime: 9000 })).toBe(await analysisCacheKey(state, provider, depth))
+    expect(await analysisCacheKey(state, provider, { ...depth, limit: { type: 'depth', depth: 12 } })).not.toBe(await analysisCacheKey(state, provider, depth))
   })
 })
 
 describe('analysis result cache', () => {
+  it('keeps search results when the stored opening suggestion is illegal', async () => {
+    const stored = entry()
+    const action = structuredClone(e4)
+    action.moves[0].to.y = 0
+    stored.progress.opening = { name: null, moves: [{ action, notation: 'e8', weight: 1 }] }
+    const cache = new AnalysisCache({ get: async () => stored, put: async () => {} })
+    const value = await cache.get('position', GameState.create())
+    expect(value?.progress.opening).toBeNull()
+    expect(value?.result.candidates).toEqual([candidate])
+  })
+
   it('restores results and statistics through a fresh memory cache', async () => {
     const disk = new Map<string, CachedAnalysis>()
     const store = { get: async (key: string) => disk.get(key), put: async (value: CachedAnalysis) => { disk.set(value.key, structuredClone(value)) } }

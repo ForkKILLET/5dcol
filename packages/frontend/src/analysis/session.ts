@@ -1,4 +1,5 @@
-import type { GameState } from '@5dcol/core'
+import { Move, type GameState } from '@5dcol/core'
+import { committedPosition } from './draft'
 import { formatPosition } from '@5dcol/core/fiveDUCI'
 import { analysisCache, analysisCacheKey, type AnalysisCache, type CachedAnalysis } from './cache'
 import { EngineError, normalizeEngineOptions, type AnalysisSnapshot, type EngineOptions, type EngineProvider, type EngineResult } from './types'
@@ -8,6 +9,7 @@ export class AnalysisSession {
   private state: GameState | null = null
   private context = ''
   private enabled = false
+  private draftRequested = false
   private disposed = false
   private generation = 0
   private timer: ReturnType<typeof setTimeout> | null = null
@@ -23,9 +25,10 @@ export class AnalysisSession {
   setPosition(state: GameState | null, context = '', continueAnalysis = true): boolean {
     if (this.disposed) return false
     if (this.context === context && this.state?.multiverseCommitted === state?.multiverseCommitted
-      && this.state?.player === state?.player && this.state?.pendingMoves.length === state?.pendingMoves.length) return false
+      && this.state?.player === state?.player && Move.isSameList(this.state?.pendingMoves ?? [], state?.pendingMoves ?? [])) return false
     if (!continueAnalysis) this.enabled = false
     this.cancel()
+    this.draftRequested = false
     this.state = state
     this.context = context
     this.cacheKey = ''
@@ -38,12 +41,18 @@ export class AnalysisSession {
 
   setOptions(options: EngineOptions) {
     const next = normalizeEngineOptions(options)
-    if (next.movetime === this.options.movetime && next.multiPV === this.options.multiPV && next.skillLevel === this.options.skillLevel) return
+    if (JSON.stringify(next) === JSON.stringify(normalizeEngineOptions(this.options))) return
+    const deepening = next.limit?.type === 'depth' && this.options.limit?.type === 'depth'
+      && next.limit.depth > this.options.limit.depth && next.multiPV === this.options.multiPV
+      && next.skillLevel === this.options.skillLevel && next.book === this.options.book
     this.cancel()
     this.options = next
     this.cacheKey = ''
     this.complete = false
-    this.snapshot = { ...this.snapshot, phase: this.state?.pendingMoves.length ? 'paused' : 'idle', candidates: [], progress: {}, error: null }
+    this.snapshot = {
+      ...this.snapshot, phase: this.state?.pendingMoves.length ? 'paused' : 'idle',
+      candidates: deepening ? this.snapshot.candidates : [], progress: deepening ? this.snapshot.progress : {}, error: null,
+    }
     this.emit()
     this.schedule()
   }
@@ -55,8 +64,24 @@ export class AnalysisSession {
     this.schedule(0)
   }
 
+  analyseDraft() {
+    if (this.disposed || !this.state?.pendingMoves.length) return
+    this.cancel()
+    this.draftRequested = true
+    this.schedule(0)
+  }
+
+  cancelDraft() {
+    if (!this.draftRequested) return
+    this.cancel()
+    this.draftRequested = false
+    this.snapshot = { ...this.snapshot, phase: 'paused' }
+    this.emit()
+  }
+
   stop() {
     this.enabled = false
+    this.draftRequested = false
     this.cancel()
     this.snapshot = { ...this.snapshot, phase: this.state?.pendingMoves.length ? 'paused' : 'idle' }
     this.emit()
@@ -69,8 +94,8 @@ export class AnalysisSession {
   }
 
   private cached(result: EngineResult, complete = this.complete): CachedAnalysis {
-    const { depth, nodes, nps, time } = this.snapshot.progress
-    return { key: this.cacheKey, updatedAt: Date.now(), complete, result, progress: { depth, nodes, nps, time } }
+    const { depth, nodes, nps, time, opening } = this.snapshot.progress
+    return { key: this.cacheKey, updatedAt: Date.now(), complete, result, progress: { depth, nodes, nps, time, opening } }
   }
 
   private cancel() {
@@ -87,9 +112,10 @@ export class AnalysisSession {
     if (! this.disposed) this.publish({ ...this.snapshot })
   }
 
-  private schedule(delay = this.enabled ? 180 : 0) {
-    if (! this.state || this.state.pendingMoves.length > 0) return
-    if (this.enabled) {
+  private schedule(delay = 180) {
+    if (!this.state || (this.state.pendingMoves.length && !this.draftRequested)) return
+    const run = this.enabled || this.draftRequested
+    if (run) {
       this.snapshot = { ...this.snapshot, phase: 'loading', error: null }
       this.emit()
     }
@@ -97,34 +123,35 @@ export class AnalysisSession {
     this.timer = setTimeout(() => {
       this.timer = null
       void this.restore(generation)
-    }, delay)
+    }, run ? delay : 0)
   }
 
   private async restore(generation: number) {
-    const state = this.state!
+    const draft = this.draftRequested ? this.state!.pendingMoves : undefined
+    const state = committedPosition(this.state!)
     try {
       const position = formatPosition(state)
-      const key = await analysisCacheKey(state, this.provider, this.options)
-      const cached = await this.cache.get(key, state)
+      const key = await analysisCacheKey(state, this.provider, this.options, draft)
+      const cached = await this.cache.get(key, state, draft)
       if (generation !== this.generation || this.disposed) return
       this.cacheKey = key
       this.complete = cached?.complete ?? false
       this.snapshot = {
-        phase: cached?.complete ? 'complete' : this.enabled ? 'loading' : 'idle', positionKey: position,
-        candidates: cached?.result.candidates ?? [], progress: cached?.progress ?? {}, error: null,
+        phase: cached?.complete ? 'complete' : this.enabled || draft ? 'loading' : 'idle', positionKey: position,
+        candidates: cached?.result.candidates ?? this.snapshot.candidates, progress: cached?.progress ?? this.snapshot.progress, error: null,
       }
       this.emit()
-      if (!this.enabled || cached?.complete) return
-      void this.search(generation, state, position)
+      if ((!this.enabled && !draft) || cached?.complete) return
+      void this.search(generation, state, position, draft)
     }
     catch (error) { this.fail(error, generation) }
   }
 
-  private async search(generation: number, state: GameState, position: string) {
+  private async search(generation: number, state: GameState, position: string, draft?: Move[]) {
     if (generation !== this.generation || this.disposed) return
     try {
       this.complete = false
-      const result = await this.provider.search({ state, position, options: { ...this.options } }, event => {
+      const result = await this.provider.search({ state, position, draft, includeOpening: !draft, options: { ...this.options } }, event => {
         if (generation !== this.generation || this.disposed) return
         if (event.type === 'searching') this.snapshot = { ...this.snapshot, phase: 'searching' }
         else {
@@ -153,6 +180,7 @@ export class AnalysisSession {
   private fail(error: unknown, generation: number) {
     if (generation !== this.generation || this.disposed) return
     this.enabled = false
+    this.draftRequested = false
     this.snapshot = {
       ...this.snapshot, phase: 'error',
       error: { code: error instanceof EngineError ? error.code : 'runtime', message: String(error).slice(0, 400) },

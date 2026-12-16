@@ -1,13 +1,13 @@
 Kairos browser analysis engine
 ==============================
 
-Engine: FirePlank/5d-chess-engine b2c36c983684321e30ba480b1b6ac72aba47d2f2
-WASM wrapper/build: FirePlank/5d-chess-lab 8a3e9931a182cff1039a9526cd941b2586e5eb5d
+Engine: FirePlank/5d-chess-engine 46539b029d986bd2683d2a8098bee699b853c3f4 (2.2.5)
+WASM wrapper/build: FirePlank/5d-chess-lab e3e31c36b3a48ff1e69edab8510da3e04c621651
 Upstream binary: https://fireplank.github.io/5d-chess-lab/kairos-server.wasm
-Retrieved: 2026-11-05
-Target: wasm32-wasip1 (single-threaded, no shared memory)
+Retrieved: 2026-12-16
+Target: wasm32-wasip1 (single-threaded, SIMD, no shared memory)
 Unmodified binary SHA-256:
-4649116fe38c6ce20fe927ef9e735f6c5659fec6a0b42d11c73d7efc74bafe61
+f0bf7ff8de6b808eb890fdb48d68340e6f2d731e428777898906e32ecda22976
 
 Kairos and its upstream WASM wrapper are GPL-3.0-only. See LICENSE.txt and
 NOTICE.txt. No warranty is provided. 5DCOL's original source has its own MIT
@@ -18,8 +18,8 @@ Corresponding source is served alongside the binary:
   source/lab.tar.gz    (wrapper, Cargo.lock, .cargo/config.toml and build scripts)
 
 Source archive SHA-256:
-engine.tar.gz: 59a52d301c18d03360e5e40f4194a4053e55bdca8a383eb345577351cdcd6102
-lab.tar.gz:    2e596c51681a8d808959e62e34bd9327f6a6f5d445fe61c6fc4e706385a13276
+engine.tar.gz: 12c6f7e6730900ee5c118c2e38ece336facc5ad8ac735f377d15ff0557856cdc
+lab.tar.gz:    eb15a98cf0b9d54851de55c05ff7494da83e3112e724cf36dc1b00055363212c
 
 Rebuilding the upstream binary requires Rust/Cargo and the wasm32-wasip1 target.
 Extract lab.tar.gz and, in the extracted lab directory, run:
