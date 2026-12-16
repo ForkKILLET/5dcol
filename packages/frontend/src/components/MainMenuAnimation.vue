@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Player } from '@5dcol/core'
-import { getAssetUrl } from '@engine/assets'
+import { getAssetUrl, loadSquareSVGImage } from '@engine/assets'
 import { Color4, Scalar } from '@engine/basic'
 import { Colors } from '@engine/constant'
 import { getMainArrowPoints, type MainMenuLayout } from '@engine/mainMenuLayout'
@@ -38,7 +38,7 @@ let pieceSpawnTimer: number | null = null
 let flyingPieceId = 0
 let selectedFlyingPieceId: number | null = null
 let vortexBufferCanvas: HTMLCanvasElement | null = null
-const pieceImageCache = new Map<string, HTMLImageElement>()
+const pieceImageCache = new Map<string, HTMLImageElement | null>()
 const pieceHitMaskCache = new Map<string, MainMenuPieceHitMask | null>()
 
 const MAIN_VORTEX_CONFIG = {
@@ -665,7 +665,7 @@ function drawFlyingPieces(ctx: CanvasRenderingContext2D) {
   for (const { piece, frame } of pieces) {
     if (frame.opacity <= 0) continue
     const image = getPieceImage(piece.imageUrl)
-    if (! image.complete || image.naturalWidth <= 0) continue
+    if (! image) continue
 
     ctx.save()
     ctx.globalAlpha = frame.opacity
@@ -678,15 +678,14 @@ function drawFlyingPieces(ctx: CanvasRenderingContext2D) {
 }
 
 function getPieceImage(url: string) {
-  let image = pieceImageCache.get(url)
-  if (image) return image
+  const cached = pieceImageCache.get(url)
+  if (cached !== undefined) return cached
 
-  image = new Image()
-  image.decoding = 'async'
-  image.onload = () => drawCanvas(frameTime)
-  image.src = url
-  pieceImageCache.set(url, image)
-  return image
+  pieceImageCache.set(url, null)
+  void loadSquareSVGImage(url).then(image => {
+    pieceImageCache.set(url, image)
+  }).catch(error => console.warn('Failed to load menu piece', url, error))
+  return null
 }
 
 function drawArrow(ctx: CanvasRenderingContext2D, layout: MainMenuLayout) {
@@ -800,7 +799,7 @@ function getPieceHitMask(imageUrl: string): MainMenuPieceHitMask | null | undefi
   }
 
   const image = getPieceImage(imageUrl)
-  if (! image.complete || image.naturalWidth <= 0) return undefined
+  if (! image) return undefined
 
   const maskCanvas = document.createElement('canvas')
   maskCanvas.width = MAIN_MENU_PIECE_HIT_MASK_SIZE
