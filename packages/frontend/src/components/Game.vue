@@ -291,6 +291,7 @@ const spectatorDeductionStartActionIndex = ref<number | null>(null)
 
 const query = new URLSearchParams(window.location.search)
 const DOCUMENT_TITLE = '5D Chess Online'
+const PAGE_TITLE = import.meta.env.DEV ? `${DOCUMENT_TITLE} [dev]` : DOCUMENT_TITLE
 const ORIGINAL_GAME_TITLE = '5D Chess With Multiverse Time Travel'
 const ORIGINAL_GAME_STEAM_URL = 'https://store.steampowered.com/app/1349230/5D_Chess_With_Multiverse_Time_Travel/'
 const ONLINE_RECONNECT_DELAY_MS = 1000
@@ -4035,9 +4036,7 @@ function stopAmbience() {
 }
 
 function syncDocumentTitle() {
-  document.title = shouldMarkTitleForTurn.value
-    ? `* ${DOCUMENT_TITLE}`
-    : DOCUMENT_TITLE
+  document.title = shouldMarkTitleForTurn.value ? `* ${PAGE_TITLE}` : PAGE_TITLE
 }
 
 function handleWindowFocus() {
@@ -4183,7 +4182,7 @@ onUnmounted(() => {
   game?.dispose()
   gameRenderer?.dispose()
   soundManager?.dispose()
-  document.title = DOCUMENT_TITLE
+  document.title = PAGE_TITLE
 })
 
 watch(uiOverlayOpen, syncGameInputState)
