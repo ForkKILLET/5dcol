@@ -30,6 +30,56 @@ async function importLondon(page: Page) {
   await expect(record).toContainText('18w.')
 }
 
+test('London: persists markers, glyphs and comments without replaying the record', async ({ page }) => {
+  await importLondon(page)
+  const metrics = await page.evaluate(async () => {
+    const canvas = document.querySelector('.game > canvas')!
+    const pointer = (type: string, x: number) => canvas.dispatchEvent(new PointerEvent(type, {
+      bubbles: true, isPrimary: true, pointerType: 'mouse', pointerId: 1, button: 2, clientX: x, clientY: 465,
+    }))
+    const annotations = () => JSON.parse(localStorage.getItem('5dcol.localStudies')!).studies[0].annotations
+    const initial = annotations()
+    const results: { name: string, syncMs: number, frameMs: number, count: number }[] = []
+    async function measure(name: string, run: () => void) {
+      const start = performance.now()
+      run()
+      const syncMs = Math.round(performance.now() - start)
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      results.push({ name, syncMs, frameMs: Math.round(performance.now() - start), count: annotations().length - initial.length })
+    }
+    for (const x of [735, 735, 780, 780]) {
+      pointer('pointerdown', 735)
+      await measure(x === 735 ? 'square' : 'arrow', () => pointer('pointerup', x))
+    }
+    const row = document.querySelector<HTMLElement>('.record-row--white')!
+    const edit = row.querySelector<HTMLElement>('.record-annotation-actions--move button')!
+    await measure('open', () => edit.click())
+    const glyph = row.querySelector<HTMLElement>('.record-glyph-template')!
+    await measure('add', () => glyph.click())
+    const added = row.querySelector('.record-glyph')?.textContent?.trim()
+    await measure('remove', () => glyph.click())
+    await measure('close', () => edit.click())
+    return { results, added, expected: glyph.textContent?.trim(), restored: JSON.stringify(annotations()) === JSON.stringify(initial) }
+  })
+  console.log('London annotations:', metrics.results)
+  expect(metrics.added).toBe(metrics.expected)
+  expect(metrics.results.map(result => result.count)).toEqual([1, 0, 1, 0, 0, 1, 0, 0])
+  expect(metrics.restored).toBe(true)
+  const row = page.locator('.record-row--white').first()
+  await expect(row.locator('.record-glyph')).toHaveCount(0)
+  await row.locator('.record-annotation-actions--action button').click()
+  const comment = row.getByRole('textbox')
+  await comment.fill('London annotation')
+  await comment.press('Escape')
+  const saved = row.locator('.record-comment-button').filter({ hasText: 'London annotation' })
+  await expect(saved).toBeVisible()
+  await saved.click()
+  await comment.fill('')
+  await comment.press('Escape')
+  await expect(saved).toHaveCount(0)
+  await expect(page.locator('.menu-backdrop')).toHaveCount(0)
+})
+
 test('imports the London recovery export as a usable local study', async ({ page }, testInfo) => {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))

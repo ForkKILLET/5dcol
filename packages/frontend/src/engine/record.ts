@@ -287,14 +287,12 @@ const buildGameRecordLineRows = ({
     const row = lineRows[prefixActions.length + lineActionIndex]
     if (! row) continue
 
-    rows.push({
+    rows.push(withRecordAnnotations({
       ...row,
       recordKey: `${line.id}:${lineActionIndex}`,
       recordLineId: line.id,
       recordActionIndex: lineActionIndex,
       branchDepth: line.depth,
-      commentsBefore: getActionComments(document, line.id, lineActionIndex, 'before'),
-      commentsAfter: getActionComments(document, line.id, lineActionIndex, 'after'),
       moves: row.moves.map((move, moveIndex) => ({
         ...move,
         segments: move.segments.map((segment, segmentIndex) => ({
@@ -305,12 +303,25 @@ const buildGameRecordLineRows = ({
           segmentIndex,
           segmentCount: move.segments.length,
         })),
-        glyphs: getMoveGlyphs(document, line.id, lineActionIndex, moveIndex),
       })),
-    })
+    }, document))
   }
 
   return rows
+}
+
+export function withRecordAnnotations(row: GameRecordAction, document: RecordDocument): GameRecordAction {
+  const { recordLineId, recordActionIndex } = row
+  if (row.pending || recordLineId === undefined || recordActionIndex === undefined) return row
+  return {
+    ...row,
+    commentsBefore: getActionComments(document, recordLineId, recordActionIndex, 'before'),
+    commentsAfter: getActionComments(document, recordLineId, recordActionIndex, 'after'),
+    moves: row.moves.map((move, index) => ({
+      ...move,
+      glyphs: getMoveGlyphs(document, recordLineId, recordActionIndex, index),
+    })),
+  }
 }
 
 const getActiveLocalActionIndex = ({

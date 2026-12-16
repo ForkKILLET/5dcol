@@ -372,7 +372,9 @@ export class RecordDocument {
       case 'upsert-annotation':
         return this.upsertAnnotation(patch.annotation)
       case 'delete-annotation':
-        return this.deleteAnnotation(patch.annotationId)
+        // The originator already removed it before the server echoed the patch.
+        this.deleteAnnotation(patch.annotationId)
+        return true
       case 'update-title':
       case 'update-private':
         return true

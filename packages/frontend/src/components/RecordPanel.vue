@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowReactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type {
   GameRecordAction,
@@ -107,6 +107,12 @@ const emit = defineEmits<{
 const { t } = useI18n({ useScope: 'global' })
 const recordContent = ref<HTMLElement | null>(null)
 const annotationEditor = ref<RecordAnnotationEditor | null>(null)
+// Track the editor by row so opening it invalidates only the previous and new rows.
+const rowEditors = shallowReactive(new Map<string, RecordAnnotationEditor>())
+watch(annotationEditor, (editor, previous) => {
+  if (previous) rowEditors.delete(previous.recordKey)
+  if (editor) rowEditors.set(editor.recordKey, editor)
+}, { flush: 'sync' })
 const showRecordClock = ref(true)
 const showRecordComments = ref(true)
 const showRecordGlyphs = ref(true)
@@ -698,14 +704,17 @@ function canAnnotateAction(action: GameRecordAction) {
     && action.recordActionIndex !== undefined
 }
 
+function editorFor(action: GameRecordAction) {
+  return rowEditors.get(getRecordRowKey(action))
+}
+
 function isEditingAction(action: GameRecordAction) {
-  return annotationEditor.value?.recordKey === action.recordKey
+  return editorFor(action) !== undefined
 }
 
 function isEditingMove(action: GameRecordAction, moveIndex: number) {
-  return annotationEditor.value?.kind === 'glyph'
-    && isEditingAction(action)
-    && annotationEditor.value.moveIndex === moveIndex
+  const editor = editorFor(action)
+  return editor?.kind === 'glyph' && editor.moveIndex === moveIndex
 }
 
 function openCommentEditor(action: GameRecordAction) {
@@ -831,15 +840,13 @@ function toggleMoveGlyph(action: GameRecordAction, moveIndex: number, move: Game
 }
 
 function isEditingComment(action: GameRecordAction, commentIndex: number) {
-  return annotationEditor.value?.kind === 'comment'
-    && isEditingAction(action)
-    && annotationEditor.value.commentIndex === commentIndex
+  const editor = editorFor(action)
+  return editor?.kind === 'comment' && editor.commentIndex === commentIndex
 }
 
 function isEditingNewComment(action: GameRecordAction) {
-  return annotationEditor.value?.kind === 'comment'
-    && isEditingAction(action)
-    && annotationEditor.value.commentIndex === getActionCommentTexts(action).length
+  const editor = editorFor(action)
+  return editor?.kind === 'comment' && editor.commentIndex === getActionCommentTexts(action).length
 }
 
 function updateCommentEditorText(action: GameRecordAction, event: Event) {
@@ -1303,7 +1310,7 @@ onBeforeUnmount(() => {
                       class="record-annotation-action-button"
                       size="tiny"
                       shape="circle"
-                      :pressed="annotationEditor?.kind === 'glyph' && isEditingMove(row, moveIndex)"
+                      :pressed="isEditingMove(row, moveIndex)"
                       :pressed-indicator="false"
                       type="button"
                       :title="t('record.editGlyph')"
@@ -1321,9 +1328,9 @@ onBeforeUnmount(() => {
                       class="record-annotation-action-button"
                       size="tiny"
                       shape="circle"
-                      :pressed="annotationEditor?.kind === 'comment' && isEditingAction(row)"
+                      :pressed="editorFor(row)?.kind === 'comment'"
                       :pressed-indicator="false"
-                      :disabled="annotationEditor?.kind === 'comment' && isEditingAction(row)"
+                      :disabled="editorFor(row)?.kind === 'comment'"
                       type="button"
                       :title="t('record.addComment')"
                       :aria-label="t('record.addComment')"
@@ -1333,7 +1340,7 @@ onBeforeUnmount(() => {
                     </GameButton>
                   </span>
                   <span
-                    v-if="annotationEditor?.kind === 'glyph' && isEditingMove(row, moveIndex)"
+                    v-if="isEditingMove(row, moveIndex)"
                     class="record-annotation-editor"
                   >
                     <span class="record-glyph-template-tools">
@@ -1377,7 +1384,7 @@ onBeforeUnmount(() => {
                           maxlength="8"
                           spellcheck="false"
                           :placeholder="t('record.glyphTemplatePlaceholder')"
-                          @keydown.esc.prevent="closeAnnotationEditor"
+                          @keydown.esc.stop.prevent="closeAnnotationEditor"
                         />
                         <GameColorInput
                           v-model="customGlyphDraftColor"
@@ -1424,7 +1431,7 @@ onBeforeUnmount(() => {
                         :data-placeholder="t('record.commentPlaceholder')"
                         @input="updateCommentEditorText(row, $event)"
                         @blur="closeCommentEditorOnBlur(row, $event)"
-                        @keydown.esc.prevent="finishCommentEditor(row)"
+                        @keydown.esc.stop.prevent="finishCommentEditor(row)"
                       ></div>
                       <GameButton
                         class="record-comment-delete"
@@ -1468,7 +1475,7 @@ onBeforeUnmount(() => {
                       :data-placeholder="t('record.commentPlaceholder')"
                       @input="updateCommentEditorText(row, $event)"
                       @blur="closeCommentEditorOnBlur(row, $event)"
-                      @keydown.esc.prevent="finishCommentEditor(row)"
+                      @keydown.esc.stop.prevent="finishCommentEditor(row)"
                     ></div>
                     <GameButton
                       class="record-comment-delete"

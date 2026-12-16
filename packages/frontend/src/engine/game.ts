@@ -24,7 +24,7 @@ import { type Logger } from '@engine/logger'
 import { getMoveArrowMaskFill, getMoveArrowPolygon, getStraightMoveArrowPolygon } from '@engine/moveArrow'
 import { PresentPainter } from '@engine/painters/presentPainter'
 import { getRecordGlyphColor4, normalizeRecordGlyphText } from '@engine/recordGlyph'
-import { buildGameRecordRows, formatRecoveryMove, type GameRecordCursor, type GameRecordMoveSegment, type GameRecordRow } from '@engine/record'
+import { buildGameRecordRows, formatRecoveryMove, withRecordAnnotations, type GameRecordCursor, type GameRecordMoveSegment, type GameRecordRow } from '@engine/record'
 import {
   DEFAULT_RECORD_MARKER_AUTHOR_ID,
   getRecordMarkerAuthorColor,
@@ -437,6 +437,7 @@ export class Game extends Disposable(Empty) {
   private toolbarSignature = ''
   private recordSignature = ''
   private recordRowsSignature = ''
+  private recordAnnotationKeys = new Map<string, string>()
   private recordRowsCache: GameRecordRow[] = []
   private recordHeaderTextSignature = ''
   private recordHeaderTextCache = ''
@@ -1019,6 +1020,12 @@ export class Game extends Disposable(Empty) {
     })
 
     if (! this.recordDocument.applyStudyPatch(patch)) return false
+
+    // Annotations don't change the action path. Replaying it would also discard a local draft.
+    if (patch.type === 'upsert-annotation' || patch.type === 'delete-annotation') {
+      this.persistGameState()
+      return true
+    }
 
     const followTarget = followPatch ? this.getStudyPatchCursorTarget(patch) : null
     const nextTarget = followTarget ?? (currentTarget
@@ -2497,6 +2504,7 @@ export class Game extends Disposable(Empty) {
     const headerTextSignature = this.getRecordHeaderTextSignature()
     const signature = JSON.stringify({
       rowsSignature,
+      annotations: this.recordDocument.serializeAnnotations(),
       headerTextSignature,
       currentCursor: this.getCurrentRecordCursorTarget(),
       currentActionIndex: this.actionIndex,
@@ -2699,7 +2707,6 @@ export class Game extends Disposable(Empty) {
     this.deselectPiece()
     this.playUISound()
     this.persistGameState()
-    this.syncRecord()
     return true
   }
 
@@ -2721,7 +2728,6 @@ export class Game extends Disposable(Empty) {
     this.deselectPiece()
     this.playUISound()
     this.persistGameState()
-    this.syncRecord()
     return true
   }
 
@@ -3270,16 +3276,32 @@ export class Game extends Disposable(Empty) {
   }
 
   private getRecordRowsForDisplay(signature = this.getRecordRowsSignature()): GameRecordRow[] {
+    // Annotations affect storage and presentation, not notation or board focus coordinates.
+    const keys = new Map<string, string>()
+    for (const annotation of this.recordDocument.getAnnotations()) {
+      if (annotation.type === 'marker') continue
+      const { actionId } = annotation.target
+      keys.set(actionId, (keys.get(actionId) ?? '') + JSON.stringify(annotation))
+    }
+    const previousKeys = this.recordAnnotationKeys
+    this.recordAnnotationKeys = keys
     if (signature === this.recordRowsSignature) {
-      // A cursor-only jump changes two flags, not the notation of every variation.
       const cursor = this.getCurrentRecordCursorTarget()
       let rows = this.recordRowsCache
       for (const [index, row] of this.recordRowsCache.entries()) {
-        if (row.kind !== 'cursor') continue
-        const current = row.recordLineId === cursor.recordLineId && row.recordActionIndex === cursor.recordActionIndex
-        if (row.current === current) continue
+        let next: GameRecordRow
+        if (row.kind === 'cursor') {
+          const current = row.recordLineId === cursor.recordLineId && row.recordActionIndex === cursor.recordActionIndex
+          if (row.current === current) continue
+          next = { ...row, current }
+        } else {
+          if (row.pending || row.recordLineId === undefined || row.recordActionIndex === undefined) continue
+          const id = this.recordDocument.getLine(row.recordLineId)?.actionIds[row.recordActionIndex]
+          if (!id || keys.get(id) === previousKeys.get(id)) continue
+          next = withRecordAnnotations(row, this.recordDocument)
+        }
         if (rows === this.recordRowsCache) rows = rows.slice()
-        rows[index] = { ...row, current }
+        rows[index] = next
       }
       this.recordRowsCache = rows
       return rows
@@ -3296,7 +3318,6 @@ export class Game extends Disposable(Empty) {
       pendingMoves: this.getPendingMoves(),
       initialMultiverse: this.initialMultiverse,
       lines: this.recordDocument.serializeLines(),
-      annotations: this.recordDocument.serializeAnnotations(),
       nextRecordLineId: this.recordDocument.nextRecordLineId,
       options: this.fiveDPGNOptions,
       recoveryMode: this.recordRecoveryMode,

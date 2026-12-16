@@ -23,9 +23,12 @@ const emit = defineEmits<{
   analyseBranch: [recordLineId: number]
 }>()
 
-defineSlots<{
+const slots = defineSlots<{
   row(props: { row: GameRecordRow }): unknown
 }>()
+
+// Give each row its own render effect instead of updating the whole TransitionGroup on edits.
+const RecordRow = ({ row }: { row: GameRecordRow }) => slots.row({ row })
 
 const { t } = useI18n({ useScope: 'global' })
 
@@ -111,11 +114,7 @@ function setBranchTransitionHeight(element: Element) {
       :data-record-node-key="node.key"
       :data-record-branch-line-id="isBranchBlock(node) ? node.recordLineId : undefined"
     >
-      <slot
-        v-if="node.kind === 'row'"
-        name="row"
-        :row="node.row"
-      />
+      <RecordRow v-if="node.kind === 'row'" :row="node.row" />
       <template v-else>
         <button
           v-if="isBranchBlock(node)"
