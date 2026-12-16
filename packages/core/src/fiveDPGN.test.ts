@@ -20,6 +20,29 @@ describe('5DPGN action trees', () => {
     expect(FiveDPGN.formatContinuation(state.actions.slice(1), base, options)[0].player).toBe('b')
   })
 
+  it('imports the Kairos game with timeline hints without adding moves or variations', () => {
+    const input = readFileSync(new URL('../../../test/fixtures/records/kairos-timeline-hints.5dpgn', import.meta.url), 'utf8')
+    const game = FiveDPGN.parseGame(input)
+    const state = FiveDPGN.gameStateFromParsedGame(game)
+    expect(state.actions).toHaveLength(45)
+    expect(state.actions[36]?.moves).toHaveLength(2)
+    expect(state.actions[44]?.moves[0]?.from.l).toBe(Multiverse.parseLine('-2'))
+    expect(game.tree).toEqual(FiveDPGN.parseActionTree(input.replace(/ \(>L-?\d+\)/g, '')))
+    expect(FiveDPGN.parseActionTree(input.replace('(>L1)', '(>L+1)'))).toEqual(game.tree)
+  })
+
+  it('distinguishes jump hints from comments, glyphs and side variations', () => {
+    const jump = '1. Nf3 / (0T1)Ng8>>(0T0)g6~!'
+    const continuation = '(2. (-1T1)e4) 2. (-1T1)Nf3 *'
+    const plain = FiveDPGN.parseGame(jump + ' {new line} ' + continuation)
+    expect(FiveDPGN.parseGame(jump + ' {new line} (>L-1) (~T1) ' + continuation)).toEqual(plain)
+    expect(FiveDPGN.parseGame(jump + '(>L-1)(~T1) {new line} ' + continuation)).toEqual(plain)
+  })
+
+  it.each(['1. (>L1) e4', '1. e4 (>L)', '1. e4 (>L1x)', '1. e4 (~T)'])('rejects misplaced or malformed hints: %s', input => {
+    expect(() => FiveDPGN.parseGame(input)).toThrow()
+  })
+
   it('imports the London study with time travel and nested branches', () => {
     const input = readFileSync(new URL('../../../test/fixtures/records/london.5dpgn', import.meta.url), 'utf8')
     const state = FiveDPGN.importGameState(input)

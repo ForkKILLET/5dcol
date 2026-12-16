@@ -18,6 +18,9 @@ Despite the pressure after White's final action, Black is not checkmated:
 `(2T7)f8(2T6)g8` is a legal complete action that moves the present backwards.
 Tests should validate the escape rather than assume this position is mate.
 
+`kairos-timeline-hints.5dpgn` is a reported game with optional timeline creation
+hints, both positive and negative, and a two-move White turn at move 19.
+
 `london.5dpgn` is a recovery export from an online London study, preserved as
 reported. It mixes display and internal negative timeline indices: the mainline
 uses `(-2T11)` for the first Black-created timeline (`-1L`). Tests cover importing

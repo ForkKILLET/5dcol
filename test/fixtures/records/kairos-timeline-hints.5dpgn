@@ -1,0 +1,30 @@
+[White "nikita"]
+[Black "Kairos"]
+[Result "1-0"]
+[Board "Standard - Turn Zero"]
+[Mode "5D"]
+[Opening "Classical f7 Defense: 3. Nc3 (not recommended)"]
+
+1. (0T1)Ng1f3 / (0T1)Ng8f6
+2. (0T2)d2d4 / (0T2)d7d5
+3. (0T3)Nb1c3 / (0T3)Nb8c6
+4. (0T4)Bc1f4 / (0T4)g7g6
+5. (0T5)e2e4 / (0T5)d5xe4
+6. (0T6)Nf3e5 / (0T6)Bf8g7
+7. (0T7)Ne5xf7 / (0T7)Ke8xf7
+8. (0T8)Bf1c4+ / (0T8)e7e6
+9. (0T9)Ke1g1 / (0T9)Rh8f8
+10. (0T10)Qd1g4 / (0T10)Kf7g8
+11. (0T11)Qg4h3 / (0T11)Rf8f7
+12. (0T12)Bf4e5 / (0T12)Kg8h8
+13. (0T13)Bc4xe6 / (0T13)Bc8xe6
+14. (0T14)Qh3>>x(0T10)h7+~ (>L1) / (1T10)Nf6xh7
+15. (1T11)Qd1h5 / (1T11)Nh7f6
+16. (1T12)Qh5h7+ / (1T12)Nf6xh7
+17. (1T13)Nc3xe4 / (1T13)Kf7>>(0T12)f8 (>L-1)
+18. (-1T13)Be5d6+ / (-1T13)Qd8e7
+19. (-1T14)Qh3xh7+ (1T14)Ne4f6* / (0T14)Qd8>>x(0T10)d4~ (>L-2)
+20. (-2T11)Bc4xe6+ / (-2T11)Bc8xe6
+21. (-2T12)Qg4xe6+ / (-2T12)Kf7xe6
+22. (-2T13)Bf4e5+ / (-2T13)Nc6xe5
+23. (-2T14)Nc3xe4# 1-0

@@ -918,6 +918,15 @@ class Parser {
       }
       commentsAfter.push(...comments)
 
+      // Timeline creation and present hints describe the preceding move, not a board or variation.
+      if (moves.length > 0 && this.peek() === '(') {
+        const hint = /^\((?:>L[+-]?\d+|~T\d+)\)/.exec(this.input.slice(this.cursor))
+        if (hint) {
+          this.cursor += hint[0].length
+          continue
+        }
+      }
+
       const token = this.readMoveToken()
       if (isNAGToken(token) && moveGlyphs.length > 0) {
         moveGlyphs[moveGlyphs.length - 1]!.push(this.readNAGGlyph(token))
@@ -1003,6 +1012,8 @@ class Parser {
       const char = this.peek()
       if (boardDepth === 0 && (/\s/.test(char) || char === '{' || char === '}')) break
       if (boardDepth === 0 && char === ')' && start !== this.cursor) break
+      if (boardDepth === 0 && char === '(' && start !== this.cursor
+        && (this.input[this.cursor + 1] === '>' || this.input[this.cursor + 1] === '~')) break
       if (char === '(') boardDepth += 1
       else if (char === ')') boardDepth -= 1
       if (boardDepth < 0) break
