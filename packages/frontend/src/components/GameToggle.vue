@@ -5,6 +5,7 @@ import { UiSoundKey } from '@/composables/uiSound'
 const model = defineModel<boolean | string | number | null>()
 
 const props = withDefaults(defineProps<{
+  name?: string
   size?: 'default' | 'small'
   type?: 'checkbox' | 'radio'
   value?: string | number
@@ -48,6 +49,7 @@ function toggle() {
     <input
       class="game-toggle-input"
       :type="type"
+      :name="name"
       :checked="isChecked"
       :value="value"
       @change="toggle"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import GameSummary from './GameSummary.vue'
 import { z } from 'zod'
 import { Player, type GameState } from '@5dcol/core'
 import type { StudyPosition } from '@5dcol/shared/protocol'
@@ -18,6 +19,7 @@ import { useStorageRef } from '@/composables/storage'
 import GameButton from './GameButton.vue'
 import GameIcon from './GameIcon.vue'
 import GameToggle from './GameToggle.vue'
+import GameTextInput from './GameTextInput.vue'
 import GamePanel from './GamePanel.vue'
 import EngineEvaluationCurve from './EngineEvaluationCurve.vue'
 
@@ -356,10 +358,29 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
     </div>
     <div ref="results" class="engine-results">
       <div v-if="settingsOpen" class="engine-settings">
-        <label>{{ t('engine.limit') }} <select v-model="options.mode" class="engine-search-mode"><option value="depth">{{ t('engine.depth') }}</option><option value="time">{{ t('engine.time') }}</option></select></label>
-        <label v-if="options.mode === 'depth'">{{ t('engine.depth') }} <input v-model.number="options.depth" type="number" min="1" max="64" step="1" /></label>
-        <label v-else>{{ t('engine.time') }} <span><input v-model="seconds" type="number" min="0.25" max="10" step="0.25" /> s</span></label>
-        <label>{{ t('engine.lines') }} <select v-model.number="options.multiPV" class="engine-lines-select"><option v-for="count in 3" :key="count" :value="count">{{ count }}</option></select></label>
+        <div class="engine-setting">
+          <span>{{ t('engine.limit') }}</span>
+          <div class="engine-options" role="radiogroup" :aria-label="t('engine.limit')">
+            <GameToggle v-model="options.mode" type="radio" name="engine-limit" size="small" value="depth">{{ t('engine.depth') }}</GameToggle>
+            <GameToggle v-model="options.mode" type="radio" name="engine-limit" size="small" value="time">{{ t('engine.time') }}</GameToggle>
+          </div>
+        </div>
+        <label v-if="options.mode === 'depth'" class="engine-setting">
+          {{ t('engine.depth') }}
+          <GameTextInput v-model.number="options.depth" size="tiny" type="number" min="1" max="64" step="1" />
+        </label>
+        <label v-else class="engine-setting">
+          {{ t('engine.time') }}
+          <span class="engine-seconds"><GameTextInput v-model="seconds" size="tiny" type="number" min="0.25" max="10" step="0.25" /> s</span>
+        </label>
+        <div class="engine-setting">
+          <span>{{ t('engine.lines') }}</span>
+          <div class="engine-options" role="radiogroup" :aria-label="t('engine.lines')">
+            <GameToggle v-for="count in 3" :key="count" v-model="options.multiPV" type="radio" name="engine-lines" size="small" :value="count">
+              {{ count }}
+            </GameToggle>
+          </div>
+        </div>
         <GameToggle v-model="options.expand" size="small">{{ t('engine.expandDefault') }}</GameToggle>
       </div>
       <div class="engine-context">
@@ -372,7 +393,7 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
         @click="searchDraft"><GameIcon name="engine" />{{ t('engine.findMoves') }}</GameButton>
       <div v-if="snapshot.error" class="engine-error" role="alert">
         {{ t(`engine.error.${snapshot.error.code}`) }}
-        <details><summary>{{ t('engine.details') }}</summary><p>{{ snapshot.error.message }}</p></details>
+        <details><GameSummary>{{ t('engine.details') }}</GameSummary><p>{{ snapshot.error.message }}</p></details>
       </div>
       <article v-for="row in displayedRows" :key="row.id" class="engine-candidate"
         :class="{ 'engine-compact': !row.open, 'engine-retained': row.retained, 'engine-hover': hovered === row.id && !browsing }"
@@ -434,7 +455,7 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
       <p v-if="snapshot.phase === 'complete' && !snapshot.candidates.length">{{ t(draft ? 'engine.noCompletion' : 'engine.noResult') }}</p>
       <p v-if="saveError" class="engine-error" role="alert">{{ saveError }}</p>
       <details v-if="!draft && opening !== undefined" class="engine-book">
-        <summary>{{ t('engine.book') }}<span v-if="opening?.name"> · {{ opening.name }}</span></summary>
+        <GameSummary>{{ t('engine.book') }}<span v-if="opening?.name"> · {{ opening.name }}</span></GameSummary>
         <p v-if="!opening" class="engine-error">{{ t('engine.bookError') }}</p>
         <p v-else-if="!opening.moves.length">{{ t(opening.name ? 'engine.noBookMoves' : 'engine.outOfBook') }}</p>
         <template v-else>
@@ -449,12 +470,12 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
         </template>
       </details>
       <details v-if="branch" v-show="!showDraft" class="engine-batch" :open="batchOpen" @toggle="batchOpen = ($event.target as HTMLDetailsElement).open">
-        <summary>{{ t('engine.batch.title') }}</summary>
+        <GameSummary>{{ t('engine.batch.title') }}</GameSummary>
         <template v-if="batchOpen">
           <div class="engine-batch-settings">
-            <label>{{ t('engine.batch.from') }} <input v-model.number="range.from" type="number" min="0" :max="branch.actions.length" step="1" /></label>
-            <label>{{ t('engine.batch.to') }} <input v-model.number="range.to" type="number" min="0" :max="branch.actions.length" step="1" /></label>
-            <label>{{ t('engine.batch.time') }} <span><input v-model="seconds" type="number" min="0.25" max="10" step="0.25" /> s</span></label>
+            <label>{{ t('engine.batch.from') }} <GameTextInput size="tiny" v-model.number="range.from" type="number" min="0" :max="branch.actions.length" step="1" /></label>
+            <label>{{ t('engine.batch.to') }} <GameTextInput size="tiny" v-model.number="range.to" type="number" min="0" :max="branch.actions.length" step="1" /></label>
+            <label>{{ t('engine.batch.time') }} <span class="engine-seconds"><GameTextInput size="tiny" v-model="seconds" type="number" min="0.25" max="10" step="0.25" /> s</span></label>
             <GameButton shape="circle" size="tiny" :title="t(batchRunning ? 'engine.batch.stop' : 'engine.batch.start')" :aria-label="t(batchRunning ? 'engine.batch.stop' : 'engine.batch.start')"
               :disabled="!batchRunning && (!validRange || Boolean(position?.pendingMoves.length) || following)" @click="toggleBatch"
             ><GameIcon :name="batchRunning ? 'stop' : 'play'" /></GameButton>
@@ -490,12 +511,14 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
 .engine-position:hover { background: var(--button-border-color); }
 .engine-all[aria-pressed=false] { opacity: 0.55; }
 .engine-all[aria-pressed=mixed] { box-shadow: inset 0 -4px var(--button-border-color); }
-.engine-settings .game-toggle { flex-direction: row-reverse; }
+.engine-settings > .game-toggle { flex-direction: row-reverse; justify-content: space-between; }
 .engine-results { flex: 1 1 auto; min-height: 0; overflow: hidden auto; padding-right: var(--scrollbar-content-gap); padding-bottom: var(--scrollbar-content-bottom-gap); }
-.engine-settings { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--button-border-color); font-size: 14px; }
-.engine-settings label { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.engine-settings input, .engine-settings select, .engine-batch-settings input { box-sizing: border-box; min-width: 48px; max-width: 100%; width: 70px; height: 28px; border: 1px solid var(--button-border-color); border-radius: 4px; padding: 2px 4px; background: var(--button-fill-color); color: inherit; font: inherit; }
-.engine-settings .engine-search-mode { width: 110px; }
+.engine-settings { display: grid; gap: 12px; padding: 12px 0 16px; border-top: 1px solid var(--button-border-color); font-size: 14px; }
+.engine-setting, .engine-options, .engine-seconds { display: flex; align-items: center; gap: var(--button-content-gap); }
+.engine-setting { justify-content: space-between; flex-wrap: wrap; }
+.engine-options { margin-left: auto; gap: 12px; }
+.engine-options .game-toggle { font-size: inherit; }
+.engine-seconds { white-space: nowrap; }
 .engine-candidate { padding: 6px 3px; border-top: 1px solid var(--button-border-color); }
 .engine-hover { background: color-mix(in srgb, var(--button-text-color) 7%, transparent); }
 .engine-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
@@ -538,15 +561,14 @@ function scoreText(score: EngineScore | null) { return formatScore(score) || t('
 .engine-error p { margin: 8px 0; }
 .engine-book, .engine-batch { border-top: 1px solid var(--button-border-color); padding: 8px 0 0; font-size: 14px; }
 .engine-book { margin-bottom: 8px; overflow-wrap: anywhere; }
-.engine-book > summary, .engine-batch > summary, .engine-error summary { cursor: pointer; }
 .engine-book-heading { text-align: right; margin: 4px; opacity: 0.75; font-size: 13px; }
 .engine-book-move { display: grid; grid-template-columns: minmax(0, 1fr) 32% 3ch; align-items: center; gap: 8px; width: 100%; background: none; color: inherit; border: 0; padding: 4px; font: inherit; font-variant-numeric: tabular-nums; text-align: right; cursor: pointer; border-radius: 4px; }
 .engine-book-move:hover, .engine-book-move[aria-pressed=true] { background: var(--button-border-color); }
 .engine-book-move .engine-pv-action { justify-self: start; font-size: 16px; }
 .engine-book-bar { height: 5px; background: var(--button-border-color); }
 .engine-book-bar span { display: block; height: 100%; background: currentColor; opacity: 0.65; }
-.engine-batch-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
-.engine-batch-settings label { display: flex; align-items: center; gap: 6px; }
+.engine-batch-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 10px; }
+.engine-batch-settings label { display: flex; align-items: center; gap: var(--button-content-gap); flex-wrap: wrap; }
 .engine-batch-settings > button { margin-left: auto; }
 .engine-batch-budget, .engine-batch-status { margin-top: 8px; line-height: 1.4; overflow-wrap: anywhere; }
 .engine-batch-budget { opacity: 0.7; }

@@ -26,11 +26,14 @@ async function createGame(page: Page, human: 'White' | 'Black', source?: string,
   await settings.getByText('Engine', { exact: true }).first().click()
   await expect(settings.getByText('Engine', { exact: true })).toHaveCount(2)
   await settings.getByText(human, { exact: true }).click()
-  await settings.getByRole('combobox', { name: 'Skill level' }).selectOption('2')
+  const skill = settings.getByRole('slider', { name: 'Skill level' })
+  await skill.press('Home')
+  await skill.press('ArrowRight')
+  await expect(skill).toHaveAttribute('aria-valuenow', '2')
   await expect(settings.locator('input[type=number]')).toHaveCount(0)
   if (fixed) {
     await settings.locator('.opponent-advanced > summary').click()
-    await settings.getByRole('combobox', { name: 'Time management' }).selectOption('fixed')
+    await settings.getByRole('radiogroup', { name: 'Time management' }).getByText('Fixed per action').click()
     await settings.locator('input[type=number]').fill('0.25')
     await settings.getByTitle('Opening book', { exact: true }).click()
     await expect(settings.getByRole('checkbox', { name: 'Opening book' })).not.toBeChecked()
@@ -79,7 +82,7 @@ async function savedGame(page: Page) {
 test('keeps fixed thinking time and opening book controls in advanced settings', async ({ page }, testInfo) => {
   const panel = await createGame(page, 'White', undefined, testInfo.outputPath('engine-versus-advanced.png'), true)
   await expect(panel.getByRole('status')).toHaveText('Your turn')
-  expect((await savedGame(page)).opponent).toMatchObject({ timeMode: 'fixed', movetime: 250, book: false })
+  expect((await savedGame(page)).opponent).toMatchObject({ skillLevel: 2, timeMode: 'fixed', movetime: 250, book: false })
 })
 
 test('updates a pinned opponent only on request and preserves the paused game', async ({ page }, testInfo) => {

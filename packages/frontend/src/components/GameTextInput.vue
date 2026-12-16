@@ -1,9 +1,9 @@
 <script setup lang="ts">
-const model = defineModel<string>({ default: '' })
+const model = defineModel<string | number>({ default: '' })
 
 withDefaults(defineProps<{
   size?: 'full' | 'setting' | 'tiny'
-  type?: 'text' | 'password'
+  type?: 'text' | 'password' | 'number'
 }>(), {
   size: 'full',
   type: 'text',
@@ -51,6 +51,13 @@ withDefaults(defineProps<{
   border-radius: calc(var(--button-tiny-height) / 2);
   box-shadow: var(--button-tiny-shadow-offset) var(--button-tiny-shadow-offset) 0 var(--button-shadow-color);
   font-size: var(--button-tiny-font-size);
+}
+
+.game-text-input[type="number"] {
+  width: 5em;
+  max-width: 100%;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .game-text-input:focus {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, type StyleValue } from 'vue'
 import { useI18n } from 'vue-i18n'
+import GameSummary from './GameSummary.vue'
 import {
   dismissSafeModeNotice,
   fatalRecoveryError,
@@ -120,7 +121,7 @@ function resetAll() {
       </GameButton>
     </div>
     <details class="recovery-details">
-      <summary>{{ t('recovery.moreOptions') }}</summary>
+      <GameSummary>{{ t('recovery.moreOptions') }}</GameSummary>
       <div class="recovery-secondary-actions">
         <GameButton
           v-if="fatal && canExportRecord"
@@ -187,11 +188,6 @@ function resetAll() {
 .recovery-details {
   width: 100%;
   color: var(--button-text-color);
-}
-
-.recovery-details summary {
-  width: fit-content;
-  cursor: pointer;
 }
 
 .recovery-secondary-actions {

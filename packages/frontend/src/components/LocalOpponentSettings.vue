@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
+import GameSummary from './GameSummary.vue'
 import GameToggle from './GameToggle.vue'
+import GameSlider from './GameSlider.vue'
+import GameTextInput from './GameTextInput.vue'
 
 defineProps<{ error: string }>()
 const type = defineModel<'human' | 'engine'>('type', { required: true })
@@ -31,19 +34,25 @@ const { t } = useI18n()
           <GameToggle v-model="color" type="radio" value="random"><span>{{ t('opponent.random') }}</span></GameToggle>
         </div>
       </div>
-      <label class="opponent-row">
+      <div class="opponent-row">
         <span>{{ t('opponent.skill') }}</span>
-        <select v-model.number="skillLevel"><option v-for="level in 8" :key="level" :value="level">{{ level }}</option></select>
-      </label>
+        <div class="opponent-skill">
+          <GameSlider v-model="skillLevel" :aria-label="t('opponent.skill')" :min="1" :max="8" :step="1" />
+          <span>{{ skillLevel }}</span>
+        </div>
+      </div>
       <details class="opponent-advanced">
-        <summary>{{ t('opponent.advanced') }}</summary>
-        <label class="opponent-row">
+        <GameSummary>{{ t('opponent.advanced') }}</GameSummary>
+        <div class="opponent-row">
           <span>{{ t('opponent.timeMode') }}</span>
-          <select v-model="timeMode"><option value="automatic">{{ t('opponent.automatic') }}</option><option value="fixed">{{ t('opponent.fixed') }}</option></select>
-        </label>
+          <div class="opponent-options" role="radiogroup" :aria-label="t('opponent.timeMode')">
+            <GameToggle v-model="timeMode" type="radio" name="opponent-time" value="automatic">{{ t('opponent.automatic') }}</GameToggle>
+            <GameToggle v-model="timeMode" type="radio" name="opponent-time" value="fixed">{{ t('opponent.fixed') }}</GameToggle>
+          </div>
+        </div>
         <label v-if="timeMode === 'fixed'" class="opponent-row">
           <span>{{ t('opponent.time') }}</span>
-          <span><input v-model.number="seconds" type="number" min="0.25" max="10" step="0.25" /> s</span>
+          <span class="opponent-seconds"><GameTextInput v-model.number="seconds" type="number" min="0.25" max="10" step="0.25" /> s</span>
         </label>
         <div class="opponent-row"><span>{{ t('opponent.book') }}</span><GameToggle v-model="book" type="checkbox" :title="t('opponent.book')" :aria-label="t('opponent.book')" /></div>
       </details>
@@ -55,11 +64,10 @@ const { t } = useI18n()
 <style scoped>
 .local-opponent-settings { display: flex; flex-direction: column; gap: calc(var(--button-content-gap) * 2); }
 .opponent-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: var(--button-content-gap); font-size: 20px; }
-.opponent-options { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: calc(var(--button-content-gap) * 1.5); }
-select, input { box-sizing: border-box; height: 32px; max-width: 100%; padding: 2px 8px; border: var(--button-small-border) solid var(--button-border-color); border-radius: 4px; background: var(--button-fill-color); color: var(--button-text-color); font: inherit; }
-select { min-width: 76px; }
-input { width: 96px; }
+.opponent-options { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: calc(var(--button-content-gap) * 1.5); margin-left: auto; }
+.opponent-skill, .opponent-seconds { display: flex; align-items: center; gap: var(--button-content-gap); margin-left: auto; }
+.opponent-skill { padding-left: 12px; gap: 24px; font-variant-numeric: tabular-nums; }
 .opponent-error { margin: 0; color: var(--button-danger-border-color, var(--button-text-color)); font-size: 16px; overflow-wrap: anywhere; }
-.opponent-advanced > summary { cursor: pointer; font-size: 18px; }
+.opponent-advanced > summary { font-size: 18px; }
 .opponent-advanced .opponent-row { margin-top: 16px; }
 </style>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import GameSummary from './GameSummary.vue'
 import type { EngineOpponent } from '@/analysis/opponent'
 import type { EngineMatchSnapshot } from '@/analysis/engineMatch'
 import { KAIROS_BUILD } from '@/analysis/kairos/build'
@@ -36,7 +37,7 @@ watch(unavailable, updateHeight)
     </template>
     <div v-else-if="snapshot.error" class="opponent-error" role="alert">
       {{ t(`engine.error.${snapshot.error.code}`) }}
-      <details><summary>{{ t('engine.details') }}</summary><p>{{ snapshot.error.message }}</p></details>
+      <details><GameSummary>{{ t('engine.details') }}</GameSummary><p>{{ snapshot.error.message }}</p></details>
     </div>
     <GameButton size="tiny" @click="emit('takeover')"><GameIcon name="members" /><span>{{ t('opponent.takeover') }}</span></GameButton>
   </GamePanel>
